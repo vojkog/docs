@@ -1,0 +1,138 @@
+---
+title: "ASEE Flow Installation Options and Requirements"
+sidebarTitle: "Overview"
+description: "Compare ASEE Flow installation options — Docker, Spring Boot, Camunda Run, Tomcat, WildFly — and review Java versions, databases, and app servers."
+---
+
+ASEE Flow is a flexible framework that runs in virtually every Java environment. Before you install, review the supported environments and choose the distribution that best fits your use case — whether you want a standalone server you can start in seconds, an embedded engine inside your own Spring Boot application, or a full container-managed deployment on an enterprise application server.
+
+<Note>
+  Always verify that your target environment appears in the supported lists below before proceeding with installation. Unsupported configurations are not tested or guaranteed to work correctly.
+</Note>
+
+## Installation Methods
+
+<CardGroup cols={2}>
+  <Card title="Docker" icon="docker" href="/installation/docker">
+    Pull a pre-built image and start ASEE Flow with a single command. The fastest path to a running engine with all web applications included. Ideal for local development, CI pipelines, and containerised deployments.
+  </Card>
+  <Card title="Camunda Run" icon="play" href="/installation/overview#camunda-run">
+    A pre-packaged, lightweight distribution that requires no Java knowledge to configure. Unpack, edit one YAML file, and run a start script. Includes the process engine, all web apps, and the REST API.
+  </Card>
+  <Card title="Spring Boot" icon="leaf" href="/installation/spring-boot">
+    Embed the process engine inside your own Spring Boot application using a Maven or Gradle starter dependency. Best for teams building custom process applications with full control over the application lifecycle.
+  </Card>
+  <Card title="Apache Tomcat" icon="server" href="/installation/overview#full-distribution">
+    Download the full Tomcat distribution to get a container-managed process engine with all web applications pre-installed. Suitable for traditional servlet container deployments.
+  </Card>
+  <Card title="JBoss EAP / WildFly" icon="server" href="/installation/overview#full-distribution">
+    Deploy the full distribution to JBoss EAP or WildFly for container-managed process engines on enterprise Java application servers.
+  </Card>
+</CardGroup>
+
+## Supported Java Versions
+
+ASEE Flow requires a Java Runtime Environment (JRE) or Java Development Kit (JDK). Compatibility is tested with **Eclipse Temurin JDK**.
+
+| Java Version | Supported |
+|---|---|
+| Java 11 | ✓ |
+| Java 17 | ✓ |
+| Java 21 | ✓ |
+
+<Tip>
+  The Spring Boot starter and Camunda Run specifically require **Java 17** or later.
+</Tip>
+
+## Supported Application Servers
+
+### Application-Embedded Process Engine
+
+When you embed the process engine as a library (for example with the Spring Boot starter), it runs inside your application on any Java application server.
+
+- All Java application servers — embedded mode
+- **Camunda Spring Boot Starter**: Embedded Apache Tomcat
+
+### Container-Managed Process Engine
+
+When deploying ASEE Flow as a shared, container-managed engine with the full distribution, the following containers are supported:
+
+| Container | Supported Versions |
+|---|---|
+| Apache Tomcat | 9.0, 10.1 |
+| JBoss EAP | 7.4, 8.0 |
+| WildFly Application Server | 33.0, 35.0 |
+
+## Supported Databases
+
+The process engine requires a relational database for persistence.
+
+| Database | Supported Versions |
+|---|---|
+| MySQL | 8.0 |
+| Oracle | 19c, 23ai |
+| IBM DB2 | 11.5 (excluding IBM z/OS) |
+| PostgreSQL | 14, 15, 16, 17 |
+| Amazon Aurora PostgreSQL | Compatible with PostgreSQL 14, 15, 16 |
+| Microsoft SQL Server | 2017, 2019, 2022 |
+| Microsoft Azure SQL | SQL Server on Azure VMs, Azure SQL Managed Instance, Azure SQL Database |
+| H2 | 2.3 |
+
+<Warning>
+  H2 is suitable for development and quick-start scenarios only. It is not recommended for cluster deployments because it cannot guarantee the READ-COMMITTED isolation behaviour required by the clustering model.
+</Warning>
+
+### Database Clustering and Replication
+
+Clustered or replicated databases are supported, provided the communication between ASEE Flow and the cluster matches the equivalent non-clustered configuration. The database cluster must guarantee READ-COMMITTED isolation level behaviour.
+
+## Supported Web Browsers
+
+The ASEE Flow web applications (Cockpit, Tasklist, Admin) are tested and supported on:
+
+- Google Chrome (latest)
+- Mozilla Firefox (latest)
+- Microsoft Edge (latest)
+
+## Camunda Run
+
+Camunda Run is a pre-packaged, lightweight distribution of ASEE Flow that requires no Java knowledge to get started. It bundles the process engine, Cockpit, Tasklist, Admin, and the REST API into a single archive with a simple YAML configuration model.
+
+**Requirements:** Java Runtime Environment 17
+
+**Installation procedure:**
+
+<Steps>
+  <Step title="Verify Java 17 is installed">
+    ```sh
+    java -version
+    ```
+  </Step>
+  <Step title="Download the distribution">
+    Download the pre-packed distribution from the [community download page](https://downloads.camunda.cloud/release/camunda-bpm/run/) or the enterprise download page.
+  </Step>
+  <Step title="Unpack and configure">
+    Unpack the archive to a directory of your choice. Edit the configuration files in the `configuration/` folder as needed.
+  </Step>
+  <Step title="Start the engine">
+    Run the appropriate start script for your operating system:
+
+    ```sh
+    # Linux / macOS
+    ./start.sh
+
+    # Windows
+    start.bat
+    ```
+  </Step>
+  <Step title="Access the applications">
+    - **Web apps (Cockpit, Tasklist, Admin):** http://localhost:8080/camunda/app/
+    - **REST API:** http://localhost:8080/engine-rest/
+  </Step>
+</Steps>
+
+## Full Distribution
+
+The full distribution bundles everything you need — the process engine configured as a shared process engine, the runtime web applications, the REST API, and the application server itself. Choose this distribution when you want the fastest possible setup on Tomcat, JBoss EAP, or WildFly.
+
+Download the appropriate archive from the [community download page](https://camunda.com/download-camunda-7/) and follow the platform-specific installation guide for your chosen container.

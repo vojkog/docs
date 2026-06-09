@@ -1,0 +1,267 @@
+---
+title: "BPMN Subprocess Types Reference for ASEE Flow"
+sidebarTitle: "Subprocesses"
+description: "Reference for embedded subprocesses, Call Activities, Event Subprocesses, and Transaction Subprocesses — with XML examples and data passing patterns."
+---
+
+Subprocesses let you group, reuse, and scope activities within a larger process. ASEE Flow supports the full BPMN 2.0 subprocess model: embedded subprocesses that live inside the parent process definition, call activities that invoke external process definitions, event subprocesses triggered by events, and transaction subprocesses that group activities into a compensatable business transaction.
+
+<CardGroup cols={2}>
+  <Card title="Embedded Subprocess" icon="layer-group" href="#embedded-subprocess">
+    Group activities into a collapsed or expanded scope within the same process.
+  </Card>
+  <Card title="Call Activity" icon="arrow-up-right-from-square" href="#call-activity">
+    Invoke a reusable external process definition by key.
+  </Card>
+  <Card title="Event Subprocess" icon="bolt" href="#event-subprocess">
+    Trigger a subprocess when a specific event occurs in scope.
+  </Card>
+  <Card title="Transaction Subprocess" icon="rotate-left" href="#transaction-subprocess">
+    Group activities into a compensatable business transaction.
+  </Card>
+</CardGroup>
+
+---
+
+## Embedded Subprocess
+
+An embedded subprocess is an activity that contains other activities, gateways, and events — forming a sub-process that is completely defined within the parent process. It is useful for two primary scenarios:
+
+1. **Hierarchical modelling** — tools can collapse the subprocess to show a high-level view while hiding internal details.
+2. **Event scoping** — boundary events on the subprocess only fire while the subprocess is active, creating a well-defined scope.
+
+### Constraints
+
+- A subprocess may have at most one none start event; no other start event types are permitted.
+- A subprocess must have at least one end event.
+- Sequence flows cannot cross subprocess boundaries.
+
+```xml
+<startEvent id="outerStartEvent" />
+<!-- ... other elements ... -->
+<subProcess id="subProcess">
+   <startEvent id="subProcessStart" />
+   <!-- ... other subprocess elements ... -->
+   <endEvent id="subProcessEnd" />
+</subProcess>
+```
+
+### Supported Extensions
+
+| Category | Items |
+|---|---|
+| **Attributes** | `camunda:asyncBefore`, `camunda:asyncAfter`, `camunda:exclusive`, `camunda:jobPriority` |
+| **Elements** | `camunda:failedJobRetryTimeCycle`, `camunda:inputOutput` |
+| **Constraints** | `camunda:exclusive` is only evaluated when `camunda:asyncBefore` or `camunda:asyncAfter` is `true`. |
+
+---
+
+## Call Activity
+
+A call activity references and invokes an externally defined process by its key. Unlike an embedded subprocess, the called process definition exists independently and can be reused across multiple calling processes. When execution reaches the call activity, the engine creates a new child process instance; the parent instance waits until the child completes.
+
+```xml
+<callActivity id="callCheckCreditProcess" name="Check credit"
+              calledElement="checkCreditProcess" />
+```
+
+The called process definition is resolved at runtime, so you can deploy the subprocess independently.
+
+### CalledElement Binding
+
+By default, the latest version of the called process is used. Override this with `camunda:calledElementBinding`:
+
+| Value | Behaviour |
+|---|---|
+| `latest` | Always use the latest deployed version (default). |
+| `deployment` | Use the version that was deployed alongside this calling process. |
+| `version` | Use a specific numeric version; requires `camunda:calledElementVersion`. |
+| `versionTag` | Use a specific version tag; requires `camunda:calledElementVersionTag`. |
+
+```xml
+<callActivity id="callSubProcess" calledElement="checkCreditProcess"
+  camunda:calledElementBinding="version"
+  camunda:calledElementVersion="17" />
+```
+
+```xml
+<callActivity id="callSubProcess" calledElement="checkCreditProcess"
+  camunda:calledElementBinding="versionTag"
+  camunda:calledElementVersionTag="ver-tag-1.0.1" />
+```
+
+### Passing Variables
+
+Copy specific variables into and out of the called instance using `camunda:in` and `camunda:out` extension elements:
+
+```xml
+<callActivity id="callSubProcess" calledElement="checkCreditProcess">
+  <extensionElements>
+    <camunda:in source="someVariableInMainProcess" target="nameOfVariableInSubProcess" />
+    <camunda:out source="someVariableInSubProcess" target="nameOfVariableInMainProcess" />
+  </extensionElements>
+</callActivity>
+```
+
+Pass all variables at once:
+
+```xml
+<callActivity id="callSubProcess" calledElement="checkCreditProcess">
+  <extensionElements>
+    <camunda:in variables="all" />
+    <camunda:out variables="all" />
+  </extensionElements>
+</callActivity>
+```
+
+Pass computed expressions:
+
+```xml
+<callActivity id="callSubProcess" calledElement="checkCreditProcess">
+  <extensionElements>
+    <camunda:in sourceExpression="${x+5}" target="y" />
+    <camunda:out sourceExpression="${y+5}" target="z" />
+  </extensionElements>
+</callActivity>
+```
+
+### Combining with Input/Output Parameters
+
+Use `local="true"` on the `camunda:in` element to pass only locally scoped `camunda:inputParameter` variables into the subprocess:
+
+```xml
+<callActivity id="callSubProcess" calledElement="checkCreditProcess">
+  <extensionElements>
+    <camunda:inputOutput>
+      <camunda:inputParameter name="var1">
+        <camunda:script scriptFormat="groovy"><![CDATA[sum = a + b + c]]></camunda:script>
+      </camunda:inputParameter>
+      <camunda:inputParameter name="var2"></camunda:inputParameter>
+    </camunda:inputOutput>
+    <camunda:in variables="all" local="true" />
+  </extensionElements>
+</callActivity>
+```
+
+### Delegation of Variable Mapping
+
+Implement the `DelegateVariableMapping` interface to handle variable mapping in Java. Reference the class directly or via expression:
+
+```xml
+<!-- Via class reference -->
+<callActivity id="callSubProcess" calledElement="simpleSubProcess"
+  camunda:variableMappingClass="org.camunda.bpm.example.DelegatedVarMapping" />
+
+<!-- Via expression -->
+<callActivity id="callSubProcess" calledElement="simpleSubProcess"
+  camunda:variableMappingDelegateExpression="${expr}" />
+```
+
+### Passing the Business Key
+
+```xml
+<callActivity id="callSubProcess" calledElement="checkCreditProcess">
+  <extensionElements>
+    <camunda:in businessKey="#{execution.processBusinessKey}" />
+  </extensionElements>
+</callActivity>
+```
+
+### Multi-Tenancy
+
+Override the default tenant resolution (which uses the calling process definition's tenant ID) with `camunda:calledElementTenantId`:
+
+```xml
+<callActivity id="callSubProcess" calledElement="checkCreditProcess"
+  camunda:calledElementTenantId="${ myBean.calculateTenantId(variable) }" />
+```
+
+### Supported Extensions
+
+| Category | Items |
+|---|---|
+| **Attributes** | `camunda:asyncBefore`, `camunda:asyncAfter`, `camunda:calledElementBinding`, `camunda:calledElementVersion`, `camunda:calledElementVersionTag`, `camunda:calledElementTenantId`, `camunda:caseBinding`, `camunda:caseRef`, `camunda:caseVersion`, `camunda:caseTenantId`, `camunda:exclusive`, `camunda:jobPriority`, `camunda:variableMappingClass`, `camunda:variableMappingDelegateExpression` |
+| **Elements** | `camunda:in`, `camunda:out`, `camunda:inputOutput`, `camunda:failedJobRetryTimeCycle` |
+| **Constraints** | `camunda:calledElementVersion` only applies when `camunda:calledElementBinding` is `version`. `calledElement` and `camunda:caseRef` are mutually exclusive. |
+
+---
+
+## Event Subprocess
+
+An event subprocess is a subprocess that is triggered by an event rather than by a sequence flow. You add it at the process level or inside any embedded subprocess. It uses a start event — of type Error, Message, Signal, Timer, or Compensation — to define its trigger. None start events are not supported in event subprocesses.
+
+The event subprocess may be interrupting or non-interrupting:
+
+- **Interrupting**: cancels all active executions in the hosting scope. Can only fire once per scope activation.
+- **Non-interrupting**: spawns a new concurrent execution alongside existing ones. Can fire multiple times.
+
+An event subprocess has no incoming or outgoing sequence flows.
+
+```xml
+<subProcess id="eventSubProcess" triggeredByEvent="true">
+  <!-- ... -->
+</subProcess>
+```
+
+### Example: Error Event Subprocess
+
+```xml
+<subProcess id="eventSubProcess" triggeredByEvent="true">
+  <startEvent id="catchError">
+    <errorEventDefinition errorRef="error" />
+  </startEvent>
+  <sequenceFlow id="flow2" sourceRef="catchError" targetRef="taskAfterErrorCatch" />
+  <userTask id="taskAfterErrorCatch" name="Provide additional data" />
+</subProcess>
+```
+
+### Event Subprocess vs. Boundary Event
+
+An event subprocess and a boundary event can model similar patterns. The key differences are:
+
+| Aspect | Event Subprocess | Boundary Event |
+|---|---|---|
+| Variable scope | Has access to variables of its hosting scope | Execution is deleted; variables are lost |
+| Event ownership | Fully handled within the subprocess | Handled by the parent process |
+
+### Supported Extensions
+
+| Category | Items |
+|---|---|
+| **Attributes** | `camunda:asyncBefore`, `camunda:asyncAfter`, `camunda:exclusive`, `camunda:jobPriority` |
+| **Elements** | `camunda:failedJobRetryTimeCycle`, `camunda:inputOutput` |
+
+---
+
+## Transaction Subprocess
+
+A transaction subprocess groups activities into a BPMN business transaction — a logical unit of work where all activities either succeed or are compensated together if the transaction is cancelled. It is represented using the `<transaction>` element.
+
+```xml
+<transaction id="myTransaction">
+  <!-- ... -->
+</transaction>
+```
+
+### Transaction Outcomes
+
+A transaction subprocess has three possible outcomes:
+
+1. **Successful** — all activities complete; the process continues on the outgoing sequence flows. Compensation may still be triggered later.
+2. **Cancelled** — a cancel end event is reached; all active executions terminate, compensation is triggered for completed activities, and the process continues via the cancel boundary event.
+3. **Hazard** — an unhandled error event is thrown; the transaction ends without compensation.
+
+<Note>
+  A BPMN transaction subprocess is **not** an ACID database transaction. BPMN transactions are long-running (potentially hours, days, or months), span multiple ACID transactions, and use compensation instead of rollback. Do not rely on ACID isolation guarantees inside a BPMN transaction.
+</Note>
+
+### Compensation Handling
+
+Because a BPMN transaction can span many ACID transactions, you handle rollback through domain-specific compensation logic rather than database rollbacks. Activities that have a compensation handler (`isForCompensation="true"`) are executed in reverse when the transaction is cancelled.
+
+### Supported Extensions
+
+| Category | Items |
+|---|---|
+| **Attributes** | `camunda:asyncBefore`, `camunda:asyncAfter`, `camunda:exclusive`, `camunda:jobPriority` |
+| **Elements** | `camunda:failedJobRetryTimeCycle`, `camunda:inputOutput` |

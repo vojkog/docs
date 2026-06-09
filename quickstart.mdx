@@ -1,0 +1,126 @@
+---
+title: "ASEE Flow Quickstart: Deploy and Run Your First BPMN Process"
+sidebarTitle: "Quickstart"
+description: "Pull the ASEE Flow Docker image, start it on port 8080, deploy a BPMN process via the REST API, and start your first process instance in minutes."
+---
+
+The fastest way to run ASEE Flow is with Docker using the Camunda Run distribution. Camunda Run bundles the process engine, the REST API, and all three web applications (Cockpit, Tasklist, Admin) into a single, zero-configuration container. Follow the steps below to go from zero to a running process instance in minutes.
+
+<Note>
+  Make sure Docker is installed and running on your machine before you begin. You also need a tool for making HTTP requests — `curl`, Postman, or any REST client works fine.
+</Note>
+
+<Steps>
+
+  <Step title="Pull and start the container">
+    Pull the Camunda Run image from Docker Hub and start it with port 8080 mapped to your host:
+
+    ```shell
+    docker pull camunda/camunda-bpm-platform:run-latest
+    docker run -d --name camunda -p 8080:8080 camunda/camunda-bpm-platform:run-latest
+    ```
+
+    The `-d` flag starts the container in the background. Give it about ten seconds to finish booting.
+  </Step>
+
+  <Step title="Verify the engine is up">
+    Confirm the engine is responding by calling the engine list endpoint:
+
+    ```shell
+    curl http://localhost:8080/engine-rest/engine
+    ```
+
+    You should receive a JSON response listing the running engine:
+
+    ```json
+    [{"name":"default"}]
+    ```
+  </Step>
+
+  <Step title="Open the web applications">
+    Navigate to [http://localhost:8080/camunda/app/](http://localhost:8080/camunda/app/) in your browser. You will be greeted by the ASEE Flow welcome page with links to all three applications.
+
+    <Tip>
+      The default credentials for the demo user created by the `default.yml` configuration are **username: `demo`** and **password: `demo`**.
+    </Tip>
+
+    | Application | URL |
+    |---|---|
+    | **Cockpit** | http://localhost:8080/camunda/app/cockpit |
+    | **Tasklist** | http://localhost:8080/camunda/app/tasklist |
+    | **Admin** | http://localhost:8080/camunda/app/admin |
+  </Step>
+
+  <Step title="Deploy a BPMN process">
+    Save the following minimal BPMN 2.0 file to your working directory as `hello-world.bpmn`:
+
+    ```xml hello-world.bpmn
+    <?xml version="1.0" encoding="UTF-8"?>
+    <definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL"
+                 xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                 targetNamespace="http://bpmn.io/schema/bpmn">
+      <process id="hello-world" name="Hello World" isExecutable="true">
+        <startEvent id="start"/>
+        <sequenceFlow id="flow1" sourceRef="start" targetRef="end"/>
+        <endEvent id="end"/>
+      </process>
+    </definitions>
+    ```
+
+    Deploy it to the engine using the REST API:
+
+    ```shell
+    curl -X POST http://localhost:8080/engine-rest/deployment/create \
+      -F "deployment-name=hello-world" \
+      -F "hello-world.bpmn=@hello-world.bpmn"
+    ```
+
+    A successful deployment returns a JSON object containing the `id` of the new deployment and the list of deployed process definitions.
+  </Step>
+
+  <Step title="Start a process instance">
+    Start an instance of the deployed process by referencing its process definition key:
+
+    ```shell
+    curl -X POST http://localhost:8080/engine-rest/process-definition/key/hello-world/start \
+      -H "Content-Type: application/json" \
+      -d '{}'
+    ```
+
+    The response includes the `id` of the new process instance and its current `state`:
+
+    ```json
+    {
+      "id": "a1b2c3d4-...",
+      "definitionId": "hello-world:1:...",
+      "businessKey": null,
+      "state": "COMPLETED",
+      ...
+    }
+    ```
+
+    Because this process has no user tasks or waits, it runs straight through and completes immediately.
+  </Step>
+
+  <Step title="Inspect the instance in Cockpit">
+    Open **Cockpit** at [http://localhost:8080/camunda/app/cockpit](http://localhost:8080/camunda/app/cockpit) and navigate to **Processes → Hello World** to see the completed instance in the process history.
+  </Step>
+
+</Steps>
+
+## What's Next
+
+<CardGroup cols={2}>
+  <Card title="Installation Options" icon="wrench" href="/installation/overview">
+    Learn about all the ways to deploy ASEE Flow: Docker, Spring Boot, Camunda Run, Tomcat, and JBoss/WildFly.
+  </Card>
+  <Card title="Spring Boot Integration" icon="leaf" href="/installation/spring-boot">
+    Embed the process engine directly in your Spring Boot application with a single Maven dependency.
+  </Card>
+  <Card title="Introduction & Architecture" icon="map" href="/introduction">
+    Understand how the process engine, web apps, and REST API fit together.
+  </Card>
+  <Card title="REST API Reference" icon="code" href="/reference/rest/overview">
+    Explore every endpoint for deployments, process instances, tasks, and decisions.
+  </Card>
+</CardGroup>

@@ -1,0 +1,162 @@
+---
+title: "DMN 1.3 Decision Automation in ASEE Flow Explained"
+sidebarTitle: "DMN 1.3"
+description: "Learn how ASEE Flow implements DMN 1.3: decision tables, Decision Requirements Graphs, FEEL expressions, and how to evaluate decisions from your code."
+---
+
+Decision Model and Notation (DMN) is the standard ASEE Flow uses for decision automation. The ASEE Flow DMN engine is a Java library that evaluates DMN 1.3 decision tables and decision requirements graphs. You can embed the DMN engine directly in your application, invoke it from inside a BPMN process using a Business Rule Task, or call it from application code through the `DecisionService` API.
+
+## Key Concepts
+
+### Decision Tables
+
+A decision table represents decision logic as a structured table of inputs, outputs, and rules. Each row in the table is a rule: a set of input conditions that, when all matched, produce a set of output values.
+
+```xml
+<definitions xmlns="https://www.omg.org/spec/DMN/20191111/MODEL/"
+             id="definitions" name="definitions"
+             namespace="http://camunda.org/schema/1.0/dmn">
+  <decision id="dish" name="Dish">
+    <decisionTable id="decisionTable">
+      <!-- inputs, outputs, and rules go here -->
+    </decisionTable>
+  </decision>
+</definitions>
+```
+
+Every decision has:
+- A **decision name** — a human-readable label shown in diagrams and tooling.
+- A **decision id** — the technical identifier used when deploying to the engine. The engine stores this as the `DecisionDefinition` key.
+- **Inputs** — columns that define what data the table evaluates. Each input has an expression that is evaluated against the provided variables.
+- **Outputs** — columns that define what the table returns when a rule matches.
+- **Rules** — rows that pair input conditions (using FEEL expressions) with output values.
+
+### Hit Policies
+
+A decision table's **hit policy** determines which rules apply and how results are combined when multiple rules match:
+
+| Hit Policy | Behavior |
+|---|---|
+| **UNIQUE** | Exactly one rule may match. Returns that rule's output. |
+| **FIRST** | Multiple rules may match; returns the first matching rule in rule order. |
+| **ANY** | Multiple rules may match; all matching rules must produce the same output. |
+| **RULE ORDER** | Multiple rules may match; returns all matching rule outputs in rule order. |
+| **COLLECT** | Multiple rules may match; returns all matching outputs, optionally aggregated (SUM, MIN, MAX, COUNT). |
+
+### Decision Requirements Graph (DRG)
+
+A Decision Requirements Graph (DRG) models an entire domain of decision-making. It shows individual decisions, the input data they depend on, and the dependencies between decisions. The visual representation of a DRG is called a **Decision Requirements Diagram (DRD)**.
+
+In XML, the DRG is represented by the top-level `definitions` element. It can contain multiple decisions:
+
+```xml
+<definitions xmlns="https://www.omg.org/spec/DMN/20191111/MODEL/"
+             id="dinnerDecisions" name="Dinner Decisions"
+             namespace="http://camunda.org/schema/1.0/dmn">
+  <decision id="dish" name="Dish">
+    <!-- ... -->
+  </decision>
+  <decision id="beverages" name="Beverages">
+    <informationRequirement>
+      <requiredDecision href="#dish" />
+    </informationRequirement>
+    <!-- ... -->
+  </decision>
+</definitions>
+```
+
+When you evaluate a decision that has required decisions, the engine evaluates all required decisions first and automatically passes their output values as input to the depending decision.
+
+<Note>
+  Input data and knowledge source elements in a DRG are for documentation purposes. The ASEE Flow DMN engine ignores them at runtime and they have no execution semantics.
+</Note>
+
+### FEEL Expressions
+
+FEEL (Friendly Enough Expression Language) is the default expression language for DMN input conditions and output values in ASEE Flow. You use FEEL to write the conditions in input entries and the values in output entries of a decision table.
+
+FEEL supports:
+- Basic data types: string, number, boolean, date, time, date-time, duration
+- Range expressions such as `[1..10]` (inclusive) and `(1..10)` (exclusive)
+- Comparisons: `> 5`, `< 100`, `= "Spring"`
+- Lists and context expressions
+- Built-in functions for string manipulation, math, date/time, and list operations
+
+ASEE Flow uses the FEEL Scala Engine to provide FEEL support. You can also extend the engine with custom FEEL functions for domain-specific logic.
+
+## Evaluating Decisions
+
+### From Application Code
+
+You can evaluate decisions directly using the standalone DMN engine API:
+
+```java
+// Create the DMN engine
+DmnEngine dmnEngine = DmnEngineConfiguration
+  .createDefaultDmnEngineConfiguration()
+  .buildEngine();
+
+// Parse the decision from an input stream
+InputStream inputStream = ...;
+DmnDecision decision = dmnEngine.parseDecision("dish", inputStream);
+
+// Provide input variables
+VariableMap variables = Variables.createVariables()
+  .putValue("season", "Spring")
+  .putValue("guestCount", 14);
+
+// Evaluate and read the result
+DmnDecisionResult result = dmnEngine.evaluateDecision(decision, variables);
+Object desiredDish = result.getSingleResult().getSingleEntry();
+```
+
+### From a BPMN Process
+
+Inside a BPMN process, use a **Business Rule Task** to invoke a deployed DMN decision. The engine automatically maps the process variables as input and writes the decision output back to the process scope.
+
+### From the DecisionService
+
+If you are running the full ASEE Flow engine, you can evaluate deployed decisions from anywhere in your application using the `DecisionService`:
+
+```java
+DecisionService decisionService = processEngine.getDecisionService();
+
+DmnDecisionResult result = decisionService.evaluateDecisionByKey("dish")
+  .variables(variables)
+  .evaluate();
+```
+
+## Working with Decision Results
+
+The `DmnDecisionResult` is a list of matched rule results. Each `DmnDecisionResultEntries` object represents one matched rule and maps output column names to output values.
+
+```java
+DmnDecisionResult decisionResult = dmnEngine.evaluateDecision(decision, variables);
+
+// Get the single matched rule (when only one rule matches)
+DmnDecisionResultEntries ruleResult = decisionResult.getSingleResult();
+
+// Get an output value by column name
+Object dish = ruleResult.get("desiredDish");
+
+// Collect all output values for a specific column across all matched rules
+List<String> allDishes = decisionResult.collectEntries("desiredDish");
+
+// Shortcut: get the single output entry of the single matched rule
+Object singleEntry = decisionResult.getSingleEntry();
+```
+
+<Tip>
+  When a required decision uses a COLLECT hit policy with an aggregator, the aggregated single value is passed as input to the depending decision. When it uses COLLECT without an aggregator or RULE ORDER, the output is passed as a list of values.
+</Tip>
+
+## Reference Documentation
+
+<CardGroup cols={2}>
+  <Card title="Decision Table Reference" icon="table" href="/reference/dmn/decision-table">
+    Full reference for inputs, outputs, rules, and hit policies with XML examples.
+  </Card>
+  <Card title="DMN Overview" icon="diagram-project" href="/reference/dmn/overview">
+    Modeling multi-decision dependencies with DRGs and DRDs, and embedding the DMN engine in your application.
+  </Card>
+</CardGroup>

@@ -1,0 +1,180 @@
+---
+title: "CMMN 1.1 Case Management in ASEE Flow: Key Concepts"
+sidebarTitle: "CMMN 1.1"
+description: "Learn how ASEE Flow implements CMMN 1.1: case plans, plan items, sentries, entry and exit criteria, lifecycles, and how cases differ from BPMN processes."
+---
+
+Case Management Model and Notation (CMMN) 1.1 is the standard ASEE Flow uses for adaptive, human-centric case management. Unlike BPMN processes—which define a fixed sequence of steps—CMMN cases are data-driven and event-driven. The work to be performed emerges based on what happens during the case, the data available, and decisions made by case workers. ASEE Flow implements CMMN 1.1 through the same process engine that runs BPMN and DMN, sharing the same services API and persistence layer.
+
+## How Cases Differ from BPMN Processes
+
+<CardGroup cols={2}>
+  <Card title="BPMN Processes" icon="diagram-project">
+    BPMN models a predictable, structured sequence of activities. The flow is prescribed in advance: gateways route tokens along defined paths based on conditions known at design time. The engine drives execution forward automatically.
+  </Card>
+  <Card title="CMMN Cases" icon="folder-open">
+    CMMN models work that is not fully predictable. A case defines a set of possible tasks and stages, but which of them are executed—and when—depends on events that occur at runtime and on decisions made by human case workers. The case worker drives execution, not a pre-defined flow.
+  </Card>
+</CardGroup>
+
+Use CMMN when the work involves:
+- Handling exceptions, investigations, or disputes where the path is not known upfront
+- Collaborative human work where knowledge workers decide what to do next
+- Processes that may loop back, skip steps, or introduce ad-hoc tasks based on what is discovered
+
+## Core Concepts
+
+### Case Plan Model
+
+A case plan model is the top-level container of a CMMN case definition. It acts as the root stage of the case and holds all plan items and plan item definitions. When you start a new case instance, the engine creates an active instance of the case plan model and creates all the plan items defined within it.
+
+### Plan Items and Plan Item Definitions
+
+CMMN separates the *definition* of work from the *instance* of that work:
+
+- A **plan item definition** is the blueprint—it describes a human task, a process task, a stage, or a milestone and carries the configuration for that element.
+- A **plan item** is a reference to a plan item definition. It is the actual unit of work enacted during the case. One definition can be referenced by multiple plan items, allowing the same type of task to appear more than once in a case with a shared configuration.
+
+```xml
+<casePlanModel id="CasePlanModel_1">
+  <!-- Two plan items, both referencing the same definition -->
+  <planItem id="PlanItem_HumanTask_1" definitionRef="HumanTask_1" />
+  <planItem id="PlanItem_HumanTask_2" definitionRef="HumanTask_1" />
+
+  <humanTask id="HumanTask_1" aseeflow:assignee="kermit" />
+</casePlanModel>
+```
+
+When a new case instance is created from this model, the engine creates two separate human task instances—one for each plan item—both configured with the same assignee setting from the shared definition.
+
+### Supported Plan Item Types
+
+<CardGroup cols={2}>
+  <Card title="Human Task" icon="user">
+    A task performed by a human worker. Creates an entry in the assignee's task list, identical in behavior to a BPMN user task.
+  </Card>
+  <Card title="Process Task" icon="diagram-project">
+    Invokes a BPMN process definition as a unit of work within the case. The case waits for the process to complete before continuing.
+  </Card>
+  <Card title="Case Task" icon="folder">
+    Invokes another CMMN case definition as a nested unit of work. The parent case waits for the child case to complete.
+  </Card>
+  <Card title="Decision Task" icon="table">
+    Evaluates a deployed DMN decision definition and makes the result available as case variables.
+  </Card>
+  <Card title="Stage" icon="layers">
+    A grouping construct that contains other plan items. Stages have their own lifecycle and can have their own entry and exit criteria. They are the building block for structuring a case into phases.
+  </Card>
+  <Card title="Milestone" icon="flag">
+    A significant point in the case that becomes achieved (completed) when its entry criteria are fulfilled. Milestones have no active work; they simply mark that a condition has been reached.
+  </Card>
+</CardGroup>
+
+### Sentries: Entry and Exit Criteria
+
+Sentries are the mechanism CMMN uses to define when plan items transition between states. You attach sentries to plan items as either entry criteria or exit criteria:
+
+- **Entry criteria**: When the sentry is fulfilled, the plan item transitions from `AVAILABLE` to `ENABLED` (or directly to `ACTIVE` if no manual activation is required).
+- **Exit criteria**: When the sentry is fulfilled while a plan item is `ACTIVE`, the plan item transitions to `TERMINATED`.
+
+A sentry can combine three types of conditions:
+
+| Sentry Part | Description |
+|---|---|
+| **OnPart** | Triggers when a specified plan item performs a specific lifecycle transition (e.g., `complete`). |
+| **IfPart** | A boolean expression evaluated against case variables (e.g., `${myVar > 100}`). Checked after all OnParts are fulfilled. |
+| **VariableOnPart** | An ASEE Flow extension that triggers when a case variable undergoes a lifecycle event (`create`, `update`, or `delete`). |
+
+A valid sentry must define at least one of these parts. Multiple OnParts are combined with AND—all must fire before the sentry is considered fulfilled.
+
+## Plan Item Lifecycle
+
+Every plan item goes through a defined lifecycle. The states and available transitions depend on the plan item type.
+
+### Case Instance Lifecycle
+
+A case instance (the top-level case plan model) moves through these states:
+
+| State | Description |
+|---|---|
+| `ACTIVE` | The initial state when you create a case instance. All plan items defined in the case plan model are instantiated in state `AVAILABLE`. |
+| `COMPLETED` | Automatically reached when all contained plan items are completed, terminated, or disabled. Can also be triggered manually via the `CaseService` if no tasks are active and all required plan items have reached a final state. |
+| `TERMINATED` | Triggered automatically when the case instance's exit criteria are fulfilled, or manually via the `CaseService`. |
+| `CLOSED` | The final state. You close a case instance manually via `CaseService.closeCaseInstance()`. This removes the case from the runtime database. |
+
+### Task and Stage Lifecycle
+
+Human tasks, process tasks, case tasks, decision tasks, and stages all follow the same lifecycle:
+
+| State | Description |
+|---|---|
+| `AVAILABLE` | Created when the containing stage becomes active. |
+| `ENABLED` | Entry criteria have been fulfilled. The task is ready for manual start (if a manual activation rule applies) or will automatically become `ACTIVE`. |
+| `DISABLED` | A case worker has explicitly disabled the plan item via `CaseService`. A disabled item does not block the containing stage from completing. |
+| `ACTIVE` | The actual work is being performed. For human tasks, a task instance exists in the assignee's task list. For stages, all contained plan items are instantiated. |
+| `COMPLETED` | Work is done. The plan item is removed from the runtime database. |
+| `TERMINATED` | Exit criteria were met, or the parent was terminated. Removed from the runtime database. |
+
+### Milestone Lifecycle
+
+Milestones follow a simpler lifecycle: `AVAILABLE` → `COMPLETED` (via the `occur` transition when all entry criteria are fulfilled) or `AVAILABLE` → `TERMINATED` (manually via the `CaseService`).
+
+## Interacting with Cases via the CaseService
+
+You use the `CaseService` to drive case execution from application code:
+
+```java
+// Start a new case instance
+CaseInstance caseInstance = caseService.createCaseInstanceByKey("case");
+
+// Query the state of a plan item
+CaseExecution taskExecution = caseService
+  .createCaseExecutionQuery()
+  .activityId("taskA")
+  .singleResult();
+
+boolean isActive    = taskExecution.isActive();
+boolean isEnabled   = taskExecution.isEnabled();
+boolean isAvailable = taskExecution.isAvailable();
+
+// Manually start a task that is in ENABLED state
+caseService.manuallyStartCaseExecution(taskExecution.getId());
+
+// Complete the task via the TaskService once the human finishes
+taskService.complete(taskId);
+
+// Close the case instance when all work is done
+caseService.closeCaseInstance(caseInstance.getId());
+```
+
+<Tip>
+  A plan item can only be manually started when it is in `ENABLED` state. Attempting to start a plan item that is still `AVAILABLE` (because its entry criteria have not been met) will fail. Always check the lifecycle state before invoking state transitions.
+</Tip>
+
+## CMMN Markers
+
+You can attach behavior markers to plan items to control activation and completion rules:
+
+| Marker | Description |
+|---|---|
+| **Manual Activation Rule** | Prevents a plan item from automatically becoming `ACTIVE` when it enters `ENABLED` state. A case worker must explicitly start it. |
+| **Required Rule** | Marks the plan item as required for the containing stage or case to complete. The stage or case cannot complete until all required plan items have reached a final state. |
+| **Repetition Rule** | Allows a plan item to be instantiated multiple times during the case—either each time its entry criteria are triggered or on completion. |
+| **AutoComplete** | When set on a stage or case plan model, the stage or case completes automatically as soon as all required plan items have reached a final state, even if non-required items are still active. |
+
+## Reference Documentation
+
+<CardGroup cols={2}>
+  <Card title="CMMN Tasks Reference" icon="list-check" href="/reference/cmmn/overview">
+    Detailed configuration for human tasks, process tasks, case tasks, and decision tasks.
+  </Card>
+  <Card title="Sentries and Criteria" icon="shield" href="/reference/cmmn/overview">
+    Full sentry specification including OnParts, IfParts, and VariableOnParts with XML examples.
+  </Card>
+  <Card title="Plan Item Lifecycles" icon="rotate" href="/reference/cmmn/overview">
+    State diagrams and transition tables for case instances, tasks, stages, and milestones.
+  </Card>
+  <Card title="CMMN Markers" icon="tag" href="/reference/cmmn/overview">
+    Manual activation, required rule, repetition rule, and AutoComplete marker documentation.
+  </Card>
+</CardGroup>

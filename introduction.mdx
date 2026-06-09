@@ -1,0 +1,88 @@
+---
+title: "ASEE Flow: Java BPM Framework for Workflow Automation"
+sidebarTitle: "Introduction"
+description: "ASEE Flow is a Java BPM framework for BPMN 2.0 workflows, CMMN 1.1 case management, and DMN 1.3 decisions, built around a lightweight process engine."
+---
+
+ASEE Flow is a Java-based framework that lets you design, implement, and run business processes and workflows on the JVM. It supports three open standards — BPMN 2.0 for workflow and process automation, CMMN 1.1 for case management, and DMN 1.3 for business decision management — giving you a unified platform to model, execute, and monitor all kinds of automated business logic.
+
+## What ASEE Flow Provides
+
+The framework is built around a lightweight process engine core and extends into a complete suite of tools that developers, operations teams, and business analysts can all use.
+
+### Process Engine and Infrastructure
+
+The process engine is a Java library responsible for executing BPMN 2.0 processes, CMMN 1.1 cases, and DMN 1.3 decisions. It is built on a lightweight POJO core and uses a relational database for persistence via the MyBatis mapping framework. It integrates with Spring Framework, CDI/Java EE, and standard application server runtime containers.
+
+The engine exposes a service-oriented public API that organises responsibilities into dedicated services — process repository, runtime process interaction, task management, and more. Incoming threads pass through a command interceptor that sets up transactional context before reaching the engine.
+
+Internally, the BPMN 2.0 Core Engine contains:
+
+- A lightweight graph-execution engine (the Process Virtual Machine)
+- A BPMN 2.0 XML parser that transforms diagram files into Java objects
+- A set of BPMN behaviour implementations covering constructs such as gateways and service tasks
+
+The **Job Executor** handles asynchronous background work — timers, asynchronous continuations, and similar deferred tasks — independently of the request thread.
+
+### Modeler
+
+The **ASEE Flow Modeler** (based on Camunda Modeler) is a desktop modeling tool for creating BPMN 2.0 diagrams, CMMN 1.1 case models, and DMN 1.3 decision tables. It is built on [bpmn.io](https://bpmn.io), an open-source project providing the underlying modeling framework and toolkits.
+
+### Web Applications
+
+Three browser-based applications ship with ASEE Flow:
+
+| Application | Purpose |
+|---|---|
+| **Cockpit** | Monitor and operate running processes — search instances, inspect state, repair broken instances |
+| **Tasklist** | Human workflow management — view, claim, and complete user tasks, and navigate task forms |
+| **Admin** | Manage users, groups, and authorisations |
+
+The web applications follow a RESTful architecture built on JAX-RS and AngularJS.
+
+### REST API
+
+The REST API lets any remote application or JavaScript client interact with the process engine over HTTP, without requiring a JVM dependency. It is the primary integration point for non-Java systems.
+
+## Deployment Modes
+
+ASEE Flow supports three deployment topologies:
+
+<CardGroup cols={3}>
+  <Card title="Embedded Engine" icon="puzzle-piece">
+    Add the process engine as a library inside your own application. The engine starts and stops with your application lifecycle. Multiple embedded engines can share a single database.
+  </Card>
+  <Card title="Shared Container-Managed Engine" icon="server">
+    Deploy the engine inside a servlet container or application server. All applications in the container share a single process engine, and the engine tracks which process definitions belong to which application.
+  </Card>
+  <Card title="Standalone Remote Server" icon="globe">
+    Run the engine as a standalone network service. Remote applications connect via the built-in REST API or other communication channels such as SOAP or JMS (user-implemented).
+  </Card>
+</CardGroup>
+
+## Clustering and Multi-Tenancy
+
+For scale-out or fail-over scenarios, you can distribute multiple process engine instances across a cluster, all connected to a shared database. Because the engine flushes complete state to the database at the end of every transaction — with no in-memory session state between transactions — you can route subsequent requests for the same process instance to any cluster node.
+
+ASEE Flow also supports multi-tenancy for serving independent parties from one installation, either through database-level separation (different schemas or databases) or row-level separation using a tenant marker.
+
+## Typical Use Cases
+
+- **Automated business workflows** — model approval chains, order-to-cash flows, and other multi-step processes in BPMN 2.0 and execute them reliably across restarts and failures
+- **Human task management** — assign, route, and track tasks that require human input at defined steps in a process
+- **Business rule execution** — externalise decision logic into DMN 1.3 decision tables that non-developers can read and maintain
+- **Adaptive case management** — handle unpredictable, knowledge-worker-driven processes using CMMN 1.1 case models
+
+## Where to Go Next
+
+<CardGroup cols={3}>
+  <Card title="Quickstart" icon="rocket" href="/quickstart">
+    Get ASEE Flow running in minutes with Docker and deploy your first process via the REST API.
+  </Card>
+  <Card title="Installation Options" icon="wrench" href="/installation/overview">
+    Compare Docker, Spring Boot, Camunda Run, Tomcat, and JBoss/WildFly installation methods.
+  </Card>
+  <Card title="REST API Reference" icon="code" href="/reference/rest/overview">
+    Explore the full REST API for deploying processes, starting instances, and managing tasks.
+  </Card>
+</CardGroup>

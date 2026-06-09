@@ -1,0 +1,405 @@
+---
+title: "Delegation Code: JavaDelegates, Listeners, and Expressions"
+sidebarTitle: "Delegation Code"
+description: "Learn how to implement Java Delegates, Execution Listeners, Task Listeners, and Delegate Variable Mapping, and wire them into BPMN processes."
+---
+
+Delegation Code lets you execute custom Java logic or evaluate expressions at specific points during process execution — without modifying the core process model. You attach your code to BPMN elements, and the engine calls it at the right moment.
+
+There are four types of Delegation Code available in ASEE Flow:
+
+<CardGroup cols={2}>
+  <Card title="Java Delegate" icon="code">
+    Attach to a BPMN Service Task. The engine calls `execute(DelegateExecution)` when the task is reached.
+  </Card>
+  <Card title="Delegate Variable Mapping" icon="arrows-left-right">
+    Attach to a Call Activity to control which variables are passed in and out of the called sub-process.
+  </Card>
+  <Card title="Execution Listener" icon="bolt">
+    Attach to any flow element (process, activity, gateway, sequence flow) to react to start/end/take events.
+  </Card>
+  <Card title="Task Listener" icon="user-check">
+    Attach to a User Task to react to lifecycle events like create, assignment, update, complete, and delete.
+  </Card>
+</CardGroup>
+
+---
+
+## Java Delegate
+
+Implement `org.camunda.bpm.engine.delegate.JavaDelegate` and provide your logic in the `execute(DelegateExecution)` method. The engine creates a **new instance** of your class each time the activity is executed.
+
+```java title="ToUppercase.java"
+public class ToUppercase implements JavaDelegate {
+
+  public void execute(DelegateExecution execution) throws Exception {
+    String var = (String) execution.getVariable("input");
+    var = var.toUpperCase();
+    execution.setVariable("input", var);
+  }
+}
+```
+
+Reference the class in your BPMN using the `camunda:class` attribute:
+
+```xml title="process.bpmn"
+<serviceTask id="javaService"
+             name="Java service invocation"
+             camunda:class="org.camunda.bpm.examples.ToUppercase" />
+```
+
+<Note>
+Delegation classes are **not instantiated at deployment time**. The engine creates a fresh instance only when execution first reaches the activity. If the class cannot be found on the classpath, a `ProcessEngineException` is thrown.
+</Note>
+
+### Field Injection
+
+You can inject configuration values into your delegate class without hardcoding them. Injection happens through public setter methods (recommended) or private fields. The field type on the delegate must always be `org.camunda.bpm.engine.delegate.Expression`.
+
+**Inject a constant string:**
+
+```xml title="process.bpmn — constant field injection"
+<serviceTask id="javaService"
+             name="Java service invocation"
+             camunda:class="org.camunda.bpm.examples.ToUpperCaseFieldInjected">
+  <extensionElements>
+    <camunda:field name="text" stringValue="Hello World" />
+  </extensionElements>
+</serviceTask>
+```
+
+**Inject a dynamic expression evaluated at runtime:**
+
+```xml title="process.bpmn — expression field injection"
+<serviceTask id="javaService" name="Java service invocation"
+             camunda:class="org.camunda.bpm.examples.ReverseStringsFieldInjected">
+  <extensionElements>
+    <camunda:field name="text1">
+      <camunda:expression>${genderBean.getGenderString(gender)}</camunda:expression>
+    </camunda:field>
+    <camunda:field name="text2">
+      <camunda:expression>Hello ${gender == 'male' ? 'Mr.' : 'Mrs.'} ${name}</camunda:expression>
+    </camunda:field>
+  </extensionElements>
+</serviceTask>
+```
+
+The delegate resolves the injected expressions using the current `DelegateExecution`:
+
+```java title="ReverseStringsFieldInjected.java"
+public class ReverseStringsFieldInjected implements JavaDelegate {
+
+  private Expression text1;
+  private Expression text2;
+
+  public void execute(DelegateExecution execution) {
+    String value1 = (String) text1.getValue(execution);
+    execution.setVariable("var1", new StringBuffer(value1).reverse().toString());
+
+    String value2 = (String) text2.getValue(execution);
+    execution.setVariable("var2", new StringBuffer(value2).reverse().toString());
+  }
+}
+```
+
+<Warning>
+Do **not** use field injection with Spring singleton beans. Because the engine creates a new delegate instance per execution, injected fields are re-set on each invocation — which can cause race conditions in singleton beans.
+</Warning>
+
+---
+
+## Delegate Variable Mapping
+
+Implement `org.camunda.bpm.engine.delegate.DelegateVariableMapping` to control input and output variable mapping for a Call Activity. Provide both `mapInputVariables` and `mapOutputVariables`.
+
+```java title="DelegatedVarMapping.java"
+public class DelegatedVarMapping implements DelegateVariableMapping {
+
+  @Override
+  public void mapInputVariables(DelegateExecution execution, VariableMap variables) {
+    variables.putValue("inputVar", "inValue");
+  }
+
+  @Override
+  public void mapOutputVariables(DelegateExecution execution, VariableScope subInstance) {
+    execution.setVariable("outputVar", "outValue");
+  }
+}
+```
+
+- `mapInputVariables` is called **before** the Call Activity executes. Place input values into the provided `VariableMap`.
+- `mapOutputVariables` is called **after** the Call Activity completes. Write output values directly onto the caller execution.
+
+You can also set variables into a specific named scope by passing the activity ID as the third argument:
+
+```java title="SetVariableToScopeMappingDelegate.java"
+public class SetVariableToScopeMappingDelegate implements DelegateVariableMapping {
+
+  @Override
+  public void mapInputVariables(DelegateExecution superExecution, VariableMap subVariables) {
+    // no input mapping needed in this example
+  }
+
+  @Override
+  public void mapOutputVariables(DelegateExecution superExecution, VariableScope subInstance) {
+    superExecution.setVariable("aVariable", "aValue", "aSubProcess");
+  }
+}
+```
+
+The variable is set **locally** in the `aSubProcess` scope and is not propagated to the parent even if it did not previously exist in that scope.
+
+---
+
+## Execution Listener
+
+Execution Listeners let you run code or evaluate an expression when a specific flow event occurs. The capturable events are:
+
+- Start and end of a **process instance**
+- Start and end of an **activity** (including gateways and intermediate events)
+- **Taking** a sequence flow transition
+
+### Wiring Listeners in BPMN
+
+```xml title="process.bpmn — three execution listeners"
+<process id="executionListenersProcess">
+  <extensionElements>
+    <camunda:executionListener
+        event="start"
+        class="org.camunda.bpm.examples.ExampleExecutionListenerOne" />
+  </extensionElements>
+
+  <startEvent id="theStart" />
+  <sequenceFlow sourceRef="theStart" targetRef="firstTask" />
+
+  <userTask id="firstTask" />
+
+  <sequenceFlow sourceRef="firstTask" targetRef="secondTask">
+    <extensionElements>
+      <camunda:executionListener>
+        <camunda:script scriptFormat="groovy">
+          println execution.eventName
+        </camunda:script>
+      </camunda:executionListener>
+    </extensionElements>
+  </sequenceFlow>
+
+  <userTask id="secondTask">
+    <extensionElements>
+      <camunda:executionListener
+          expression="${myPojo.myMethod(execution.eventName)}"
+          event="end" />
+    </extensionElements>
+  </userTask>
+</process>
+```
+
+### Implementing an Execution Listener
+
+```java title="ExampleExecutionListenerOne.java"
+public class ExampleExecutionListenerOne implements ExecutionListener {
+
+  public void notify(DelegateExecution execution) throws Exception {
+    execution.setVariable("variableSetInExecutionListener", "firstValue");
+    execution.setVariable("eventReceived", execution.getEventName());
+  }
+}
+```
+
+You can also use `delegateExpression` to resolve the listener from a CDI/Spring bean:
+
+```xml title="process.bpmn — delegate expression listener"
+<camunda:executionListener event="start" delegateExpression="${myExecutionListenerBean}" />
+```
+
+### Field Injection on Listeners
+
+Execution Listeners configured with `class` support the same Field Injection mechanism as Java Delegates:
+
+```xml title="process.bpmn — field injection on execution listener"
+<camunda:executionListener
+    class="org.camunda.bpm.examples.ExampleFieldInjectedExecutionListener"
+    event="start">
+  <camunda:field name="fixedValue" stringValue="Yes, I am " />
+  <camunda:field name="dynamicValue" expression="${myVar}" />
+</camunda:executionListener>
+```
+
+```java title="ExampleFieldInjectedExecutionListener.java"
+public class ExampleFieldInjectedExecutionListener implements ExecutionListener {
+
+  private Expression fixedValue;
+  private Expression dynamicValue;
+
+  public void notify(DelegateExecution execution) throws Exception {
+    String value =
+      fixedValue.getValue(execution).toString() +
+      dynamicValue.getValue(execution).toString();
+
+    execution.setVariable("var", value);
+  }
+}
+```
+
+---
+
+## Task Listener
+
+Task Listeners execute custom logic at specific points in the **user task lifecycle**. Define them as a child element of a `<userTask>` inside the `camunda` namespace.
+
+```xml title="process.bpmn — basic task listener"
+<userTask id="myTask" name="My Task">
+  <extensionElements>
+    <camunda:taskListener event="create" class="org.camunda.bpm.MyTaskCreateListener" />
+  </extensionElements>
+</userTask>
+```
+
+### Task Listener Events
+
+<Steps>
+  <Step title="create">
+    Fires when the task is created. All task properties are available. No other event fires before this one.
+  </Step>
+  <Step title="assignment">
+    Fires when the task's `assignee` property is set or changed — after `create` for predefined assignees, or after `update` when reassigned later.
+  </Step>
+  <Step title="update">
+    Fires when any task property (assignee, priority, attachments, comments, local variables) changes on an already-created task.
+  </Step>
+  <Step title="timeout">
+    Fires when a timer associated with this Task Listener becomes due. Requires a `timerEventDefinition` child element and an active Job Executor. Does not interrupt the task.
+  </Step>
+  <Step title="complete">
+    Fires when the task is successfully completed, just before the task is deleted from runtime data. Mutually exclusive with `delete`.
+  </Step>
+  <Step title="delete">
+    Fires just before the task is deleted due to an interrupting boundary event, event subprocess, process instance deletion, or a BPMN error thrown inside a listener. Mutually exclusive with `complete`.
+  </Step>
+</Steps>
+
+### Implementing a Task Listener
+
+```java title="MyTaskCreateListener.java"
+public class MyTaskCreateListener implements TaskListener {
+
+  public void notify(DelegateTask delegateTask) {
+    // Custom logic goes here.
+    // The task object is persisted to the database after this method returns.
+  }
+}
+```
+
+Use `expression` to call a method on an existing bean, passing the task object and event name:
+
+```xml title="process.bpmn — expression task listener"
+<camunda:taskListener event="create" expression="${myObject.callMethod(task, task.eventName)}" />
+```
+
+Use `delegateExpression` to resolve a `TaskListener`-implementing bean:
+
+```xml title="process.bpmn — delegate expression task listener"
+<camunda:taskListener event="create" delegateExpression="${myTaskListenerBean}" />
+```
+
+For a timeout listener with a timer definition:
+
+```xml title="process.bpmn — timeout task listener"
+<userTask id="task">
+  <extensionElements>
+    <camunda:taskListener event="timeout"
+                         delegateExpression="${myTaskListenerBean}"
+                         id="friendly-reminder">
+      <timerEventDefinition>
+        <timeDuration xsi:type="tFormalExpression">PT1H</timeDuration>
+      </timerEventDefinition>
+    </camunda:taskListener>
+  </extensionElements>
+</userTask>
+```
+
+---
+
+## Accessing Engine Services from Delegation Code
+
+Inside any Delegation Code you can reach the full public API through `execution.getProcessEngineServices()`:
+
+```java title="DelegateExample.java"
+public class DelegateExample implements JavaDelegate {
+
+  public void execute(DelegateExecution execution) throws Exception {
+    TaskService taskService = execution.getProcessEngineServices().taskService();
+    taskService.createTaskQuery()
+      // ...build and execute query
+      ;
+  }
+}
+```
+
+---
+
+## Throwing BPMN Errors from Delegation Code
+
+Throw `BpmnError` from any Java Delegate or Listener to trigger BPMN error boundary event handling:
+
+```java title="BookOutGoodsDelegate.java"
+public class BookOutGoodsDelegate implements JavaDelegate {
+
+  public void execute(DelegateExecution execution) throws Exception {
+    try {
+      // ... business logic
+    } catch (NotOnStockException ex) {
+      throw new BpmnError(NOT_ON_STOCK_ERROR);
+    }
+  }
+}
+```
+
+<Note>
+Throwing a `BpmnError` behaves exactly like modeling an Error End Event. If no error boundary event catches it in the current scope, the execution ends. The `BpmnError` is **not** caught for process-start/end listeners, delete task listeners, or listeners triggered outside the normal flow (for example, due to a process instance deletion).
+</Note>
+
+---
+
+## Setting and Throwing Custom Exception Codes
+
+Define a custom exception code by extending `ProcessEngineException`:
+
+```java title="MyException.java and MyJavaDelegate.java"
+// Define the custom exception
+public class MyException extends ProcessEngineException {
+
+  public MyException(String message, int code) {
+    super(message, code);
+  }
+}
+
+// Throw it from delegation code
+public class MyJavaDelegate implements JavaDelegate {
+
+  @Override
+  public void execute(DelegateExecution execution) {
+    String myErrorMessage = "My error message.";
+    int myErrorCode = 22_222;
+    throw new MyException(myErrorMessage, myErrorCode);
+  }
+}
+```
+
+Retrieve the code in your application via `ProcessEngineException#getCode()`, or read the `code` property in the REST API error response.
+
+---
+
+## Setting the Business Key from Delegation Code
+
+Update the business key of a running process instance directly from a delegate:
+
+```java title="BookOutGoodsDelegate.java — update business key"
+public class BookOutGoodsDelegate implements JavaDelegate {
+
+  public void execute(DelegateExecution execution) throws Exception {
+    String recalculatedKey = (String) execution.getVariable("recalculatedKeyVariable");
+    execution.setProcessBusinessKey(recalculatedKey);
+  }
+}
+```

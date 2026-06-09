@@ -1,0 +1,184 @@
+---
+title: "ASEE Flow Engine API: Services and Query Reference"
+sidebarTitle: "Services API"
+description: "Learn how to bootstrap the ProcessEngine, access every service API (RepositoryService, RuntimeService, TaskService, and more), and build type-safe queries."
+---
+
+The ASEE Flow Java API is the most common way to interact with the process engine. Every workflow and BPM operation you need is reachable from a single entry point — the `ProcessEngine` — which you obtain once and keep as a long-lived, thread-safe reference throughout your application.
+
+## Obtaining the ProcessEngine
+
+Call `ProcessEngines.getDefaultProcessEngine()` to initialize and retrieve the default engine. The first call builds the engine; every subsequent call returns the same cached instance. Use `ProcessEngines.init()` and `ProcessEngines.destroy()` for explicit lifecycle management across all engines in the JVM.
+
+```java title="Bootstrap the process engine"
+ProcessEngine processEngine = ProcessEngines.getDefaultProcessEngine();
+
+RepositoryService   repositoryService   = processEngine.getRepositoryService();
+RuntimeService      runtimeService      = processEngine.getRuntimeService();
+TaskService         taskService         = processEngine.getTaskService();
+IdentityService     identityService     = processEngine.getIdentityService();
+FormService         formService         = processEngine.getFormService();
+HistoryService      historyService      = processEngine.getHistoryService();
+ManagementService   managementService   = processEngine.getManagementService();
+FilterService       filterService       = processEngine.getFilterService();
+ExternalTaskService externalTaskService = processEngine.getExternalTaskService();
+CaseService         caseService         = processEngine.getCaseService();
+DecisionService     decisionService     = processEngine.getDecisionService();
+```
+
+<Note>
+All service objects are **stateless**. You can safely share a single `ProcessEngine` reference across threads and cluster nodes — every call to any service is idempotent regardless of which node executes it.
+</Note>
+
+The engine scans for `camunda.cfg.xml` files and builds the engine programmatically, or scans for `activiti.cfg.xml` files and builds it via the Spring application context:
+
+```java title="Programmatic engine construction"
+ProcessEngineConfiguration
+  .createProcessEngineConfigurationFromInputStream(inputStream)
+  .buildProcessEngine();
+```
+
+---
+
+## Service Reference
+
+<CardGroup cols={2}>
+  <Card title="RepositoryService" icon="folder-open">
+    Deploy and manage process definitions, BPMN resources, and deployment packages. Suspend or activate definitions and retrieve process diagrams.
+  </Card>
+  <Card title="RuntimeService" icon="play">
+    Start process instances, read and write process variables, query executions, and signal waiting instances to continue.
+  </Card>
+  <Card title="TaskService" icon="list-check">
+    Query, claim, delegate, and complete human tasks. Create standalone tasks and manage task assignments.
+  </Card>
+  <Card title="HistoryService" icon="clock-rotate-left">
+    Query the audit log for historic process instances, activity executions, variable changes, and decision evaluations.
+  </Card>
+  <Card title="ManagementService" icon="wrench">
+    Inspect database tables, manage jobs (timers, async continuations), and perform administrative operations.
+  </Card>
+  <Card title="IdentityService" icon="user">
+    Create and manage users and groups. The engine itself does not enforce identity at runtime, so LDAP and Active Directory integrations are fully supported.
+  </Card>
+  <Card title="FormService" icon="file-lines">
+    Access start forms and task forms defined in BPMN. This service is optional — forms do not have to be embedded in process definitions.
+  </Card>
+  <Card title="FilterService" icon="filter">
+    Create and manage stored task queries (filters) that power task list views such as the ASEE Flow Tasklist.
+  </Card>
+  <Card title="ExternalTaskService" icon="arrow-right-arrow-left">
+    Fetch, lock, complete, and fail external task instances that are processed independently of the engine.
+  </Card>
+  <Card title="CaseService" icon="diagram-project">
+    Start and manage CMMN case instances. Equivalent to `RuntimeService` but for case definitions.
+  </Card>
+  <Card title="DecisionService" icon="scale-balanced">
+    Evaluate DMN decisions directly, independent of any process definition or business rule task.
+  </Card>
+</CardGroup>
+
+---
+
+## Query API
+
+ASEE Flow provides several ways to query engine data. The recommended approach is one of the type-safe Query APIs.
+
+<Tabs>
+  <Tab title="Java Query API">
+    The fluent Java Query API lets you build fully type-safe queries. All filter conditions are combined with a logical AND, and you can specify exactly one ordering.
+
+    ```java title="Basic task query"
+    List<Task> tasks = taskService.createTaskQuery()
+      .taskAssignee("kermit")
+      .processVariableValueEquals("orderId", "0815")
+      .orderByDueDate().asc()
+      .list();
+    ```
+  </Tab>
+  <Tab title="Paginated Queries">
+    Use `listPage(firstResult, maxResults)` to page through large result sets. The call below retrieves 50 results starting at index 20.
+
+    ```java title="Paginated task query"
+    List<Task> tasks = taskService.createTaskQuery()
+      .taskAssignee("kermit")
+      .processVariableValueEquals("orderId", "0815")
+      .orderByDueDate().asc()
+      .listPage(20, 50);
+    ```
+  </Tab>
+  <Tab title="OR Queries">
+    Chain `or()` … `endOr()` to link filter criteria with OR logic instead of AND. OR queries are supported for task and process instance queries (runtime and history).
+
+    ```java title="OR query example"
+    List<Task> tasks = taskService.createTaskQuery()
+      .taskAssignee("John Munda")
+      .or()
+        .taskName("Approve Invoice")
+        .taskPriority(5)
+      .endOr()
+      .list();
+    ```
+
+    You can also apply the same variable criterion multiple times inside an OR block:
+
+    ```java title="Multiple variable values in OR"
+    List<Task> tasks = taskService.createTaskQuery()
+      .or()
+        .processVariableValueEquals("orderId", "0815")
+        .processVariableValueEquals("orderId", "4711")
+        .processVariableValueEquals("orderId", "4712")
+      .endOr()
+      .list();
+    ```
+
+    <Note>
+    Non-variable filter criteria used more than once inside an OR block keep only the **last** value supplied. Use the `...In()` variant (e.g., `taskCandidateGroupIn()`) when you need multiple values for a single non-variable criterion.
+    </Note>
+
+    <Warning>
+    The following methods **cannot** be used inside an OR query block: `orderBy…()`, `initializeFormKeys()`, `withCandidateGroups()`, `withoutCandidateGroups()`, `withCandidateUsers()`, `withoutCandidateUsers()`, and `incidentIdIn()`. Place these calls outside the `or()` … `endOr()` block.
+    </Warning>
+  </Tab>
+  <Tab title="Native Queries">
+    When the Query API cannot express your requirement (for example, OR conditions across unrelated columns), write raw SQL against the engine tables. The result is still mapped to the correct engine object type.
+
+    ```java title="Native task query"
+    List<Task> tasks = taskService.createNativeTaskQuery()
+      .sql("SELECT * FROM "
+           + managementService.getTableName(Task.class)
+           + " T WHERE T.NAME_ = #{taskName}")
+      .parameter("taskName", "aOpenTask")
+      .list();
+
+    // Join ACT_RU_TASK with ACT_RU_VARIABLE by using the literal table name,
+    // or look up table names via managementService.getTableName() for the relevant entity classes.
+    long count = taskService.createNativeTaskQuery()
+      .sql("SELECT count(*) FROM ACT_RU_TASK T1, ACT_RU_VARIABLE V1"
+           + " WHERE V1.TASK_ID_ = T1.ID_")
+      .count();
+    ```
+  </Tab>
+</Tabs>
+
+---
+
+## Query Maximum Results Limit
+
+Unbounded queries can exhaust heap memory in production. When an authenticated user performs a query through the REST API, the engine enforces a configurable maximum results limit. The following behaviors apply:
+
+<Warning>
+The following operations are **forbidden** when the limit is active:
+- Calling `#list()` without restricting the result count
+- A paginated query whose page size exceeds the configured limit
+- A synchronous batch operation that affects more instances than the limit
+</Warning>
+
+<Tip>
+These operations are **always allowed** regardless of the limit:
+- `Query#unlimitedList()` — bypasses the limit intentionally
+- Native queries — not accessible via REST, so not subject to the limit
+- Paginated queries whose page size is within the configured limit
+</Tip>
+
+When you provide a custom identity provider and a dedicated identity query implementation, make sure `Query#unlimitedList()` returns all results without restriction. Several REST endpoints depend on unlimited identity retrieval to function correctly.

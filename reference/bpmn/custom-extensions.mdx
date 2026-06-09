@@ -1,0 +1,812 @@
+---
+title: "ASEE Flow BPMN Extension Attributes and Elements"
+sidebarTitle: "Extensions"
+description: "Reference for all camunda: namespace extension attributes and elements used in BPMN XML — delegation code, async, job priority, history TTL, input/output mappings."
+---
+
+ASEE Flow extends BPMN 2.0 with a set of custom attributes and elements in the `camunda` namespace (`http://camunda.org/schema/1.0/bpmn`). These extensions let you control delegation code, asynchronous continuations, job prioritisation, history retention, form handling, variable mappings, and listener hooks — all directly inside your BPMN XML without leaving the standard model.
+
+The sections below describe every supported extension attribute and extension element, including their accepted types, default values, and the BPMN elements they apply to.
+
+---
+
+## Extension Attributes
+
+### assignee
+
+Specifies the human performer of a [User Task](/reference/bpmn/tasks#user-task).
+
+| | |
+|---|---|
+| **Type** | `java.lang.String` or Expression |
+| **Example** | `"kermit"` or `"${initiator}"` |
+| **Applies to** | User Task |
+
+```xml
+<userTask id="theTask" name="my task" camunda:assignee="kermit" />
+```
+
+---
+
+### asyncBefore
+
+Specifies an asynchronous continuation **before** an activity. The engine creates a job and processes it asynchronously via the Job Executor instead of executing the activity synchronously.
+
+| | |
+|---|---|
+| **Type** | `java.lang.Boolean` |
+| **Default** | `false` |
+| **Applies to** | Start Events, End Events, Intermediate Events, Boundary Events, all Task types, Subprocesses, Call Activity, Transaction Subprocess, Parallel/Inclusive/Exclusive/Event-Based Gateways, Multi Instance Loop Characteristics |
+
+```xml
+<serviceTask id="myTask" camunda:asyncBefore="true" camunda:class="org.example.MyDelegate" />
+```
+
+---
+
+### asyncAfter
+
+Specifies an asynchronous continuation **after** an activity completes.
+
+| | |
+|---|---|
+| **Type** | `java.lang.Boolean` |
+| **Default** | `false` |
+| **Applies to** | Same elements as `asyncBefore`, except Event-Based Gateway |
+
+```xml
+<userTask id="myTask" camunda:asyncAfter="true" />
+```
+
+---
+
+### calledElementBinding
+
+Specifies which version of the called process definition a Call Activity invokes.
+
+| | |
+|---|---|
+| **Type** | `java.lang.String` |
+| **Possible values** | `latest`, `deployment`, `version`, `versionTag` |
+| **Default** | `latest` |
+| **Applies to** | Call Activity |
+
+---
+
+### calledElementVersion
+
+The specific version number to call when `camunda:calledElementBinding` is `version`.
+
+| | |
+|---|---|
+| **Type** | `java.lang.Integer` or Expression |
+| **Applies to** | Call Activity |
+
+---
+
+### calledElementVersionTag
+
+The specific version tag to call when `camunda:calledElementBinding` is `versionTag`.
+
+| | |
+|---|---|
+| **Type** | `java.lang.String` or Expression |
+| **Applies to** | Call Activity |
+
+---
+
+### calledElementTenantId
+
+Overrides the default tenant resolution for the called process definition.
+
+| | |
+|---|---|
+| **Type** | `java.lang.String` or Expression |
+| **Example** | `"TENANT_1"` or `"${execution.tenantId}"` |
+| **Applies to** | Call Activity |
+
+---
+
+### candidateGroups
+
+Specifies which group(s) will be candidates for performing a User Task.
+
+| | |
+|---|---|
+| **Type** | `java.lang.String` or Expression |
+| **Example** | `"management, accountancy"` or `"${accountancyGroupId()}"` |
+| **Applies to** | User Task |
+
+---
+
+### candidateUsers
+
+Specifies which user(s) will be candidates for performing a User Task.
+
+| | |
+|---|---|
+| **Type** | `java.lang.String` or Expression |
+| **Example** | `"kermit, gonzo"` or `"${ldapService.findAllSales()}"` |
+| **Applies to** | User Task |
+
+---
+
+### candidateStarterGroups
+
+Specifies which groups can start the process.
+
+| | |
+|---|---|
+| **Type** | `java.lang.String` or Expression |
+| **Applies to** | Process |
+
+---
+
+### candidateStarterUsers
+
+Specifies which users can start the process.
+
+| | |
+|---|---|
+| **Type** | `java.lang.String` or Expression |
+| **Applies to** | Process |
+
+---
+
+### class
+
+Specifies which Java class the engine calls at runtime. The class must implement `JavaDelegate` or `ActivityBehavior`.
+
+| | |
+|---|---|
+| **Type** | `java.lang.String` (fully qualified class name) |
+| **Example** | `"org.camunda.bpm.MyJavaDelegate"` |
+| **Applies to** | Service Task, Business Rule Task, Send Task, Message Intermediate Throwing Event, Message End Event, `camunda:taskListener`, `camunda:executionListener` |
+
+```xml
+<serviceTask id="javaService" camunda:class="org.camunda.bpm.MyJavaDelegate" />
+```
+
+---
+
+### collection
+
+Specifies a collection for multi-instance activities. One instance is created per element.
+
+| | |
+|---|---|
+| **Type** | `java.lang.String` or Expression |
+| **Applies to** | Multi Instance Loop Characteristics of Task, Embedded Subprocess, Call Activity, Transaction Subprocess |
+
+---
+
+### decisionRef
+
+References a DMN decision definition by its key for evaluation in a Business Rule Task.
+
+| | |
+|---|---|
+| **Type** | `java.lang.String` or Expression |
+| **Example** | `"myDecisionDefinitionKey"` or `"${decisionKey}"` |
+| **Applies to** | Business Rule Task |
+
+---
+
+### decisionRefBinding
+
+Specifies which version of the decision definition to evaluate.
+
+| | |
+|---|---|
+| **Type** | `java.lang.String` |
+| **Possible values** | `latest`, `deployment`, `version`, `versionTag` |
+| **Default** | `latest` |
+| **Applies to** | Business Rule Task |
+
+---
+
+### decisionRefVersion
+
+The specific decision version to evaluate when `camunda:decisionRefBinding` is `version`.
+
+| | |
+|---|---|
+| **Type** | `java.lang.Integer` or Expression |
+| **Applies to** | Business Rule Task |
+
+---
+
+### decisionRefVersionTag
+
+The specific decision version tag when `camunda:decisionRefBinding` is `versionTag`.
+
+| | |
+|---|---|
+| **Type** | `java.lang.String` or Expression |
+| **Applies to** | Business Rule Task |
+
+---
+
+### decisionRefTenantId
+
+Overrides the default tenant resolution for the decision definition.
+
+| | |
+|---|---|
+| **Type** | `java.lang.String` or Expression |
+| **Example** | `"TENANT_1"` or `"${execution.tenantId}"` |
+| **Applies to** | Business Rule Task |
+
+---
+
+### delegateExpression
+
+An expression that resolves to a delegation object at runtime (implementing `JavaDelegate`, `ActivityBehavior`, `TaskListener`, or `ExecutionListener`).
+
+| | |
+|---|---|
+| **Type** | Expression |
+| **Example** | `"${myJavaDelegate}"` or `"#{myTaskListener}"` |
+| **Applies to** | Service Task, Business Rule Task, Send Task, Message Intermediate Throwing Event, Message End Event, `camunda:taskListener`, `camunda:executionListener` |
+
+```xml
+<serviceTask id="beanService" camunda:delegateExpression="${myDelegateBean}" />
+```
+
+---
+
+### dueDate
+
+Sets the initial due date of a User Task when it is created.
+
+| | |
+|---|---|
+| **Type** | Expression evaluating to `java.util.Date`, ISO 8601 String, or `null` |
+| **Applies to** | User Task |
+
+```xml
+<userTask id="theTask" camunda:dueDate="${dateVariable}" />
+```
+
+---
+
+### elementVariable
+
+The process variable that receives each element of the multi-instance collection for its instance.
+
+| | |
+|---|---|
+| **Type** | `java.lang.String` |
+| **Applies to** | Multi Instance Loop Characteristics of Task, Embedded Subprocess, Call Activity, Transaction Subprocess |
+
+---
+
+### errorCodeVariable
+
+The process variable that receives the error code when an error boundary or start event catches an error.
+
+| | |
+|---|---|
+| **Type** | `java.lang.String` |
+| **Applies to** | Error Events |
+
+---
+
+### errorMessage
+
+A message providing further information about an error element. Supports expressions. The message is stored in a process variable if `camunda:errorMessageVariable` is configured on the catching event.
+
+| | |
+|---|---|
+| **Type** | `java.lang.String` (expression supported) |
+| **Applies to** | Error element |
+
+```xml
+<error id="myError" errorCode="ERR-001"
+       camunda:errorMessage="Something went wrong: ${errorCause}" />
+```
+
+---
+
+### errorMessageVariable
+
+The process variable that receives the error message when an error is caught.
+
+| | |
+|---|---|
+| **Type** | `java.lang.String` |
+| **Applies to** | Error Events |
+
+---
+
+### escalationCodeVariable
+
+The process variable that receives the escalation code when an escalation boundary or start event catches an escalation.
+
+| | |
+|---|---|
+| **Type** | `java.lang.String` |
+| **Applies to** | Escalation Events |
+
+---
+
+### exclusive
+
+Controls whether jobs generated by this element should be exclusive (not run concurrently with other exclusive jobs of the same process instance).
+
+| | |
+|---|---|
+| **Type** | `java.lang.Boolean` |
+| **Default** | `true` |
+| **Applies to** | All events, all task types, subprocesses, gateways, multi-instance loop characteristics, boundary events |
+| **Constraint** | Only evaluated when `camunda:asyncBefore` or `camunda:asyncAfter` is `true` |
+
+---
+
+### expression
+
+Defines an expression that is evaluated at runtime and provides the result as the task implementation or return value.
+
+| | |
+|---|---|
+| **Type** | Expression |
+| **Example** | `"${gender == 'male' ? 'Mr.' : 'Mrs.'}"` or `"#{printer.printMessage()}"` |
+| **Applies to** | Service Task, Business Rule Task, Send Task, Message Intermediate Throwing Event, Message End Event, `camunda:taskListener`, `camunda:executionListener` |
+
+```xml
+<serviceTask id="expressionService" camunda:expression="${myBean.doWork()}" />
+```
+
+---
+
+### followUpDate
+
+Sets the initial follow-up date of a User Task when it is created.
+
+| | |
+|---|---|
+| **Type** | Expression evaluating to `java.util.Date`, ISO 8601 String, or `null` |
+| **Applies to** | User Task |
+
+---
+
+### formHandlerClass
+
+The class called during parsing of form information. Must implement `StartFormHandler` or `TaskFormHandler`.
+
+| | |
+|---|---|
+| **Type** | `java.lang.String` (fully qualified class name) |
+| **Applies to** | Initial Start Event of a Process, User Task |
+
+---
+
+### formKey
+
+A symbolic reference to a form resource used to render a task form.
+
+| | |
+|---|---|
+| **Type** | `java.lang.String` |
+| **Applies to** | Initial Start Event of a Process, User Task |
+
+```xml
+<userTask id="someTask" camunda:formKey="someForm.html" />
+```
+
+---
+
+### formRef
+
+References a Camunda form definition by its key.
+
+| | |
+|---|---|
+| **Type** | `java.lang.String` or Expression |
+| **Applies to** | Initial Start Event of a Process, User Task |
+
+---
+
+### formRefBinding
+
+Specifies which version of the Camunda form definition to reference.
+
+| | |
+|---|---|
+| **Type** | `java.lang.String` |
+| **Possible values** | `latest`, `deployment`, `version` |
+| **Default** | `latest` |
+| **Applies to** | Initial Start Event of a Process, User Task |
+
+---
+
+### formRefVersion
+
+The specific form definition version when `camunda:formRefBinding` is `version`.
+
+| | |
+|---|---|
+| **Type** | `java.lang.Integer` or Expression |
+| **Applies to** | Initial Start Event of a Process, User Task |
+
+---
+
+### historyTimeToLive
+
+The number of days (or an ISO 8601 period string) that history data for the process definition is retained before it is eligible for cleanup.
+
+| | |
+|---|---|
+| **Type** | `java.lang.Integer` or `java.lang.String` (ISO 8601 period) |
+| **Default** | `null` (history is never removed during cleanup) |
+| **Applies to** | Process |
+
+```xml
+<process id="myProcess" camunda:historyTimeToLive="30" />
+```
+
+---
+
+### initiator
+
+The process variable in which the user ID of the process initiator is stored when the process starts.
+
+| | |
+|---|---|
+| **Type** | `java.lang.String` |
+| **Applies to** | Start Event of a Process |
+
+```xml
+<startEvent id="startEvent" camunda:initiator="starter" />
+```
+
+---
+
+### isStartableInTasklist
+
+Whether the process appears in Tasklist as a startable process.
+
+| | |
+|---|---|
+| **Type** | `java.lang.Boolean` |
+| **Default** | `true` |
+| **Applies to** | Process |
+
+---
+
+### jobPriority
+
+The priority assigned to jobs created in the context of this element (timer events, async continuations). Higher-priority jobs are processed first by the Job Executor.
+
+| | |
+|---|---|
+| **Type** | `long` or Expression evaluating to `long` |
+| **Applies to** | Start Events, End Events, Intermediate Events, all Task types, Subprocesses, Call Activity, Transaction Subprocess, Parallel/Inclusive/Exclusive Gateways, Multi Instance Loop Characteristics, Process |
+
+```xml
+<serviceTask id="highPriorityTask" camunda:asyncBefore="true" camunda:jobPriority="10" />
+```
+
+---
+
+### mapDecisionResult
+
+References a built-in Decision Result Mapper that converts the DMN evaluation result into a process variable. Use together with `camunda:resultVariable`.
+
+| | |
+|---|---|
+| **Type** | `java.lang.String` |
+| **Possible values** | `singleEntry`, `singleResult`, `collectEntries`, `resultList` |
+| **Default** | `resultList` |
+| **Applies to** | Business Rule Task |
+
+---
+
+### priority
+
+The initial priority of a User Task when it is created.
+
+| | |
+|---|---|
+| **Type** | Expression evaluating to a Number, String representation of a number, or `null` |
+| **Applies to** | User Task |
+
+---
+
+### resource
+
+References an external script resource, either from the deployment or the classpath. Prefix with `deployment://` or `classpath://`; omitting the prefix defaults to classpath.
+
+| | |
+|---|---|
+| **Type** | `java.lang.String` or Expression |
+| **Example** | `"deployment://scripts/myScript.groovy"` |
+| **Applies to** | Script Task (scriptTask), conditionExpression |
+
+---
+
+### resultVariable
+
+The process variable that receives the return value of a `camunda:expression` (Service Task, Script Task, Send Task) or the mapped decision result (Business Rule Task).
+
+| | |
+|---|---|
+| **Type** | `java.lang.String` |
+| **Applies to** | Service Task, Business Rule Task, Script Task, Send Task, Message Intermediate Throwing Event, Message End Event |
+
+<Note>
+  In a multi-instance construct, `camunda:resultVariable` is overwritten each time an instance completes. Declare it as a local variable (by initialising it via an execution listener on the scope's start event) to prevent overwriting.
+</Note>
+
+---
+
+### taskPriority
+
+The initial priority of an External Task when it is created.
+
+| | |
+|---|---|
+| **Type** | `long` or Expression evaluating to `long` |
+| **Default** | `0` |
+| **Applies to** | Service Task, Business Rule Task, Send Task, Message End Event, Message Intermediate Throwing Event, Process |
+
+---
+
+### topic
+
+The external task topic name. Workers poll the engine for work items matching this topic. Only relevant when `camunda:type="external"`.
+
+| | |
+|---|---|
+| **Type** | `java.lang.String` or Expression |
+| **Applies to** | Service Task, Business Rule Task, Send Task, Message End Event, Message Intermediate Throwing Event |
+
+```xml
+<serviceTask id="extTask" camunda:type="external" camunda:topic="ShipmentProcessing" />
+```
+
+---
+
+### type
+
+Specifies a built-in task implementation.
+
+| | |
+|---|---|
+| **Type** | `java.lang.String` |
+| **Possible values** | `external`, `mail`, `shell` |
+| **Applies to** | Service Task, Business Rule Task, Send Task, Message End Event, Message Intermediate Throwing Event |
+
+---
+
+### variableMappingClass
+
+The Java class that handles variable mapping for a Call Activity. Must implement `DelegateVariableMapping`.
+
+| | |
+|---|---|
+| **Type** | `java.lang.String` (fully qualified class name) |
+| **Applies to** | Call Activity |
+
+---
+
+### variableMappingDelegateExpression
+
+An expression that resolves to a `DelegateVariableMapping` implementation for variable mapping in a Call Activity.
+
+| | |
+|---|---|
+| **Type** | Expression |
+| **Example** | `"${myVariableMapping}"` |
+| **Applies to** | Call Activity |
+
+---
+
+### variableName
+
+The specific process variable on which a Conditional Event's condition is evaluated exclusively.
+
+| | |
+|---|---|
+| **Type** | `java.lang.String` |
+| **Applies to** | Conditional Event |
+
+---
+
+### variableEvents
+
+A comma-separated list of variable change events (`create`, `update`, `delete`) on which a Conditional Event's condition is re-evaluated.
+
+| | |
+|---|---|
+| **Type** | `java.lang.String` |
+| **Applies to** | Conditional Event |
+
+---
+
+### versionTag
+
+A version tag string for the process definition. Used with `camunda:calledElementBinding="versionTag"` in Call Activities.
+
+| | |
+|---|---|
+| **Type** | `java.lang.String` |
+| **Applies to** | Process |
+
+---
+
+## Extension Elements
+
+### camunda:connector
+
+Configures a Camunda connector for REST or SOAP calls directly from a BPMN element. The child element `camunda:connectorId` identifies the connector type.
+
+| | |
+|---|---|
+| **Parent elements** | Service Task, Business Rule Task, Send Task, Message Intermediate Throwing Event, Message End Event |
+| **Child elements** | `camunda:connectorId`, `camunda:inputOutput` |
+
+---
+
+### camunda:errorEventDefinition
+
+Defines a BPMN error event that is triggered by an expression. Used with external Service Tasks to map worker-reported errors to BPMN error boundary events.
+
+| | |
+|---|---|
+| **Attributes** | `id`, `errorRef` (required), `expression` (triggers the error when `true`) |
+| **Parent elements** | Service Task of type `external` |
+
+```xml
+<serviceTask id="validateAddressTask" camunda:type="external" camunda:topic="AddressValidation">
+  <extensionElements>
+    <camunda:errorEventDefinition id="addressErrorDefinition"
+      errorRef="addressError"
+      expression="${externalTask.getErrorDetails().contains('address error found')}" />
+  </extensionElements>
+</serviceTask>
+```
+
+---
+
+### camunda:executionListener
+
+Attaches a listener that is called on `start` or `end` events of a flow element.
+
+| | |
+|---|---|
+| **Attributes** | `event` (required: `start` or `end`; optional for transitions), `class`, `expression`, or `delegateExpression` (one required) |
+| **Parent elements** | Process, all Task types, all Gateway types, Sequence Flow, all Event types, Subprocesses |
+| **Child elements** | `camunda:field`, `camunda:script` |
+
+```xml
+<serviceTask id="myTask" camunda:class="org.example.MyDelegate">
+  <extensionElements>
+    <camunda:executionListener event="end" class="org.example.MyListener" />
+  </extensionElements>
+</serviceTask>
+```
+
+---
+
+### camunda:failedJobRetryTimeCycle
+
+Defines a custom retry schedule for failed jobs using ISO 8601 repeating interval notation.
+
+| | |
+|---|---|
+| **Text content** | ISO 8601 repeating interval (e.g., `R3/PT10M`) or expression |
+| **Parent elements** | All Task types, Timer Events, Intermediate Signal Throw Event, Embedded Subprocess, Call Activity, Transaction Subprocess, Multi Instance Loop Characteristics |
+
+```xml
+<serviceTask id="myTask" camunda:asyncBefore="true" camunda:class="org.example.MyDelegate">
+  <extensionElements>
+    <camunda:failedJobRetryTimeCycle>R3/PT10M</camunda:failedJobRetryTimeCycle>
+  </extensionElements>
+</serviceTask>
+```
+
+---
+
+### camunda:field
+
+Injects a constant string or expression into a field of a delegate class (Field Injection).
+
+| | |
+|---|---|
+| **Attributes** | `name` (required), `stringValue` or `expression` |
+| **Parent elements** | Service Task, Business Rule Task, Send Task, Message Events, `camunda:taskListener`, `camunda:executionListener` |
+| **Child elements** | `camunda:expression`, `camunda:string` |
+
+---
+
+### camunda:formData
+
+Defines the form fields used to generate a task form. Each field is described by a `camunda:formField` child element.
+
+| | |
+|---|---|
+| **Parent elements** | Start Event, User Task |
+| **Child elements** | `camunda:formField` |
+
+---
+
+### camunda:in
+
+Passes variables into a called process or to catching signal event instances.
+
+| | |
+|---|---|
+| **Attributes** | `source`, `sourceExpression`, `variables` (`all`), `target`, `local`, `businessKey` — only one of `source`, `sourceExpression`, `variables`, or `businessKey` may be used at a time |
+| **Parent elements** | Call Activity, Signal Events (Intermediate and End Throwing Events) |
+
+```xml
+<camunda:in source="parentVar" target="childVar" />
+<camunda:in variables="all" />
+<camunda:in variables="all" local="true" />
+<camunda:in businessKey="${execution.processBusinessKey}" />
+```
+
+---
+
+### camunda:inputOutput
+
+Describes the input and output variable mappings for an activity.
+
+| | |
+|---|---|
+| **Parent elements** | All Tasks, all Events except Start and Boundary Events, Call Activity, Embedded Subprocess, Transaction Subprocess, `camunda:connector` |
+| **Child elements** | `camunda:inputParameter`, `camunda:outputParameter` |
+
+```xml
+<serviceTask id="myTask" camunda:class="org.example.MyDelegate">
+  <extensionElements>
+    <camunda:inputOutput>
+      <camunda:inputParameter name="inputVar">myValue</camunda:inputParameter>
+      <camunda:outputParameter name="outputVar">${result}</camunda:outputParameter>
+    </camunda:inputOutput>
+  </extensionElements>
+</serviceTask>
+```
+
+---
+
+### camunda:out
+
+Passes variables back from a called process to the parent process.
+
+| | |
+|---|---|
+| **Attributes** | `source`, `sourceExpression`, `variables` (`all`), `target`, `local` |
+| **Parent elements** | Call Activity |
+
+---
+
+### camunda:taskListener
+
+Attaches a listener that is called on User Task lifecycle events.
+
+| | |
+|---|---|
+| **Attributes** | `event` (required: `create`, `assignment`, `update`, `complete`, `delete`, or `timeout`), `class`, `expression`, or `delegateExpression` (one required); `id` is required when `event="timeout"` |
+| **Parent elements** | User Task |
+| **Child elements** | `camunda:field`, `camunda:script`, `timerEventDefinition` (required when `event="timeout"`) |
+
+```xml
+<userTask id="task1" name="My task">
+  <extensionElements>
+    <camunda:taskListener event="create" class="org.camunda.bpm.MyAssignmentHandler" />
+  </extensionElements>
+</userTask>
+```
+
+---
+
+### camunda:script
+
+Executes a script and uses the return value as a variable mapping value, list entry, or listener implementation.
+
+| | |
+|---|---|
+| **Attributes** | `scriptFormat` (required), `resource` (optional; mutually exclusive with inline content) |
+| **Parent elements** | `camunda:inputParameter`, `camunda:outputParameter`, `camunda:entry`, `camunda:list`, `camunda:executionListener`, `camunda:taskListener` |

@@ -1,0 +1,486 @@
+---
+title: "BPMN Task Types Reference for ASEE Flow"
+sidebarTitle: "Tasks"
+description: "Reference for all BPMN 2.0 task types — Service Task, User Task, Script Task, Business Rule Task, Send/Receive/Manual Task — with XML examples and camunda: extension attributes."
+---
+
+Tasks let you model the actual work being performed in a process. ASEE Flow supports the full set of BPMN 2.0 task types, and each type accepts a family of `camunda:` extension attributes that control how logic is dispatched, how results are stored, and how jobs are scheduled by the process engine.
+
+<CardGroup cols={2}>
+  <Card title="Service Task" icon="gear" href="#service-task">
+    Invoke Java code, delegate expressions, or external workers.
+  </Card>
+  <Card title="User Task" icon="user" href="#user-task">
+    Assign work to a human actor with rich assignment options.
+  </Card>
+  <Card title="Script Task" icon="code" href="#script-task">
+    Execute inline or external scripts via JSR-223 engines.
+  </Card>
+  <Card title="Business Rule Task" icon="table" href="#business-rule-task">
+    Evaluate DMN decisions or custom rule engines synchronously.
+  </Card>
+  <Card title="Send Task" icon="paper-plane" href="#send-task">
+    Send a message by calling Java delegation code.
+  </Card>
+  <Card title="Receive Task" icon="inbox" href="#receive-task">
+    Pause execution until a specific message or signal arrives.
+  </Card>
+  <Card title="Manual Task" icon="hand" href="#manual-task">
+    Model external work the engine does not manage directly.
+  </Card>
+  <Card title="Task Markers" icon="list" href="#task-markers">
+    Apply multi-instance or compensation markers to any task type.
+  </Card>
+</CardGroup>
+
+---
+
+## Service Task
+
+A Service Task invokes services. You can call Java code, evaluate an expression, or declare the task as an external task so that an independent worker polls and completes it asynchronously.
+
+### Calling Java Code
+
+There are four ways to declare how the engine invokes your Java logic.
+
+<Tabs>
+  <Tab title="camunda:class">
+    Provide the fully qualified class name of a class that implements `JavaDelegate` or `ActivityBehavior`.
+
+    ```xml
+    <serviceTask id="javaService"
+                 name="My Java Service Task"
+                 camunda:class="org.camunda.bpm.MyJavaDelegate" />
+    ```
+  </Tab>
+  <Tab title="camunda:delegateExpression">
+    Provide an expression that resolves to a delegation object at runtime.
+
+    ```xml
+    <serviceTask id="beanService"
+                 name="My Bean Service Task"
+                 camunda:delegateExpression="${myDelegateBean}" />
+    ```
+  </Tab>
+  <Tab title="camunda:expression">
+    Invoke a method or evaluate a value expression directly.
+
+    ```xml
+    <serviceTask id="expressionService"
+                 name="My Expression Service Task"
+                 camunda:expression="${myBean.doWork()}" />
+    ```
+  </Tab>
+  <Tab title="camunda:connector">
+    Call a REST or SOAP endpoint using the built-in connector framework — no Java class needed. Configure it inside an `extensionElements` block with `camunda:connector`.
+  </Tab>
+</Tabs>
+
+### Capturing a Result Variable
+
+When you use `camunda:expression`, you can store the return value in a process variable using `camunda:resultVariable`.
+
+```xml
+<serviceTask id="aMethodExpressionServiceTask"
+             camunda:expression="#{myService.doSomething()}"
+             camunda:resultVariable="myVar" />
+```
+
+<Note>
+  When you use `camunda:resultVariable` inside a multi-instance construct, the variable is overwritten each time an instance completes. Declare it as a local variable to avoid unpredictable behaviour.
+</Note>
+
+### External Tasks
+
+Set `camunda:type="external"` to decouple task execution from the process engine. External workers poll the engine for work items on a named topic.
+
+```xml
+<serviceTask id="anExternalServiceTask"
+             camunda:type="external"
+             camunda:topic="ShipmentProcessing" />
+```
+
+### Supported Extensions
+
+| Category | Items |
+|---|---|
+| **Attributes** | `camunda:asyncBefore`, `camunda:asyncAfter`, `camunda:class`, `camunda:delegateExpression`, `camunda:exclusive`, `camunda:expression`, `camunda:jobPriority`, `camunda:resultVariable`, `camunda:topic`, `camunda:type`, `camunda:taskPriority` |
+| **Elements** | `camunda:errorEventDefinition`, `camunda:failedJobRetryTimeCycle`, `camunda:field`, `camunda:connector`, `camunda:inputOutput` |
+| **Constraints** | One of `camunda:class`, `camunda:delegateExpression`, `camunda:type`, or `camunda:expression` is mandatory. `camunda:resultVariable` requires `camunda:expression`. `camunda:topic` and `camunda:taskPriority` require `camunda:type="external"`. |
+
+---
+
+## User Task
+
+A User Task creates a work item in the task list of the assigned user or group when the process reaches it. The task stays open until a human actor completes it through the API or the Tasklist application.
+
+```xml
+<userTask id="theTask" name="Important task" />
+```
+
+You can add a description to any User Task using the standard `documentation` element:
+
+```xml
+<userTask id="theTask" name="Schedule meeting">
+  <documentation>
+    Schedule an engineering meeting for next week with the new hire.
+  </documentation>
+</userTask>
+```
+
+### Due Date and Follow-Up Date
+
+Both dates accept expressions that evaluate to `java.util.Date`, an ISO 8601 string, or `null`.
+
+```xml
+<userTask id="theTask" name="Important task"
+          camunda:dueDate="${dateVariable}"
+          camunda:followUpDate="${dateVariable}" />
+```
+
+### User Assignment
+
+<Tabs>
+  <Tab title="Assignee (extension)">
+    The simplest option — assigns the task to a single user.
+
+    ```xml
+    <userTask id="theTask" name="my task" camunda:assignee="kermit" />
+    ```
+  </Tab>
+  <Tab title="Candidate Users">
+    Makes one or more users candidates. Any candidate can claim and work the task.
+
+    ```xml
+    <userTask id="theTask" name="my task" camunda:candidateUsers="kermit, gonzo" />
+    ```
+  </Tab>
+  <Tab title="Candidate Groups">
+    Makes all members of the named groups candidates for the task.
+
+    ```xml
+    <userTask id="theTask" name="my task" camunda:candidateGroups="management, accountancy" />
+    ```
+  </Tab>
+  <Tab title="Human Performer (BPMN)">
+    The native BPMN assignment construct. Only one user can be assigned this way.
+
+    ```xml
+    <userTask id="theTask" name="important task">
+      <humanPerformer>
+        <resourceAssignmentExpression>
+          <formalExpression>kermit</formalExpression>
+        </resourceAssignmentExpression>
+      </humanPerformer>
+    </userTask>
+    ```
+  </Tab>
+  <Tab title="Expression-based">
+    Use process variables or Spring/CDI beans to compute the assignee at runtime.
+
+    ```xml
+    <startEvent id="startEvent" camunda:initiator="starter" />
+    <userTask id="task" name="Clarify Invoice" camunda:assignee="${starter}" />
+    ```
+  </Tab>
+</Tabs>
+
+### Assignment via Task Listener
+
+```xml
+<userTask id="task1" name="My task">
+  <extensionElements>
+    <camunda:taskListener event="create" class="org.camunda.bpm.MyAssignmentHandler" />
+  </extensionElements>
+</userTask>
+```
+
+### Reporting BPMN Errors and Escalations
+
+You can programmatically signal a business error or escalation from a User Task using the `TaskService`:
+
+```java
+taskService.handleBpmnError(task.getId(), "bpmn-error-543", "Error message", variables);
+
+taskService.handleEscalation(taskId, "escalation-432", variables);
+```
+
+### Completing a User Task
+
+```java
+taskService.complete(taskId, variables);
+
+// Retrieve process variables in return
+VariableMap processVariables =
+  taskService.completeWithVariablesInReturn(taskId, variables, shouldDeserializeValues);
+```
+
+### Forms
+
+Associate a form resource with a User Task using `camunda:formKey`:
+
+```xml
+<userTask id="someTask" camunda:formKey="someForm.html">
+  <!-- ... -->
+</userTask>
+```
+
+### Supported Extensions
+
+| Category | Items |
+|---|---|
+| **Attributes** | `camunda:assignee`, `camunda:asyncBefore`, `camunda:asyncAfter`, `camunda:candidateGroups`, `camunda:candidateUsers`, `camunda:dueDate`, `camunda:exclusive`, `camunda:formHandlerClass`, `camunda:formKey`, `camunda:formRef`, `camunda:formRefBinding`, `camunda:formRefVersion`, `camunda:jobPriority`, `camunda:priority` |
+| **Elements** | `camunda:formData`, `camunda:formProperty`, `camunda:taskListener`, `camunda:failedJobRetryTimeCycle`, `camunda:inputOutput` |
+
+---
+
+## Script Task
+
+A Script Task is an automated activity that executes a script when the process reaches it. You specify the language using the `scriptFormat` attribute (any JSR-223 compatible engine name).
+
+```xml
+<scriptTask id="theScriptTask" name="Execute script" scriptFormat="groovy">
+  <script>
+    sum = 0
+    for ( i in inputArray ) {
+      sum += i
+    }
+  </script>
+</scriptTask>
+```
+
+### Accessing and Setting Variables
+
+All process variables visible at the Script Task are available directly in the script. Use `execution.setVariable(...)` to write results back.
+
+```xml
+<script>
+  sum = 0
+  for ( i in inputArray ) {
+    sum += i
+  }
+  execution.setVariable("sum", sum);
+</script>
+```
+
+### Script Results
+
+Store the script return value in a process variable using `camunda:resultVariable`:
+
+```xml
+<scriptTask id="theScriptTask" name="Execute script"
+            scriptFormat="juel"
+            camunda:resultVariable="myVar">
+  <script>#{echo}</script>
+</scriptTask>
+```
+
+<Tip>
+  Supported scripting languages include Groovy, JavaScript, JRuby, and Jython. The `autoStoreScriptVariables` engine configuration flag is only reliably supported for Groovy.
+</Tip>
+
+### Supported Extensions
+
+| Category | Items |
+|---|---|
+| **Attributes** | `camunda:asyncBefore`, `camunda:asyncAfter`, `camunda:exclusive`, `camunda:jobPriority`, `camunda:resultVariable`, `camunda:resource` |
+| **Elements** | `camunda:failedJobRetryTimeCycle`, `camunda:inputOutput` |
+
+---
+
+## Business Rule Task
+
+A Business Rule Task synchronously evaluates one or more rules. You can use the built-in Camunda DMN engine, delegate to a custom rule engine, or implement the task as a Service Task or external task.
+
+### Using the Camunda DMN Engine
+
+Reference a decision by key and optionally pin the version with `camunda:decisionRefBinding`.
+
+```xml
+<businessRuleTask id="businessRuleTask"
+    camunda:decisionRef="myDecision"
+    camunda:decisionRefBinding="version"
+    camunda:decisionRefVersion="12" />
+```
+
+Map the decision result into a process variable using `camunda:mapDecisionResult` and `camunda:resultVariable`:
+
+```xml
+<businessRuleTask id="businessRuleTask"
+    camunda:decisionRef="myDecision"
+    camunda:mapDecisionResult="singleEntry"
+    camunda:resultVariable="result" />
+```
+
+<Note>
+  Do not name the result variable `decisionResult` — the engine reserves that name for its own internal use.
+</Note>
+
+All three reference attributes accept expressions so you can resolve the key and version dynamically:
+
+```xml
+<businessRuleTask id="businessRuleTask"
+    camunda:decisionRef="${decisionKey}"
+    camunda:decisionRefBinding="version"
+    camunda:decisionRefVersion="${decisionVersion}" />
+```
+
+### Using a Custom Rule Engine
+
+Plug in a custom delegate in the same way as a Service Task:
+
+```xml
+<businessRuleTask id="businessRuleTask"
+    camunda:delegateExpression="${MyRuleServiceDelegate}" />
+```
+
+### Supported Extensions
+
+| Category | Items |
+|---|---|
+| **Attributes** | `camunda:asyncBefore`, `camunda:asyncAfter`, `camunda:class`, `camunda:decisionRef`, `camunda:decisionRefBinding`, `camunda:decisionRefTenantId`, `camunda:decisionRefVersion`, `camunda:decisionRefVersionTag`, `camunda:delegateExpression`, `camunda:exclusive`, `camunda:expression`, `camunda:jobPriority`, `camunda:mapDecisionResult`, `camunda:resultVariable`, `camunda:topic`, `camunda:type`, `camunda:taskPriority` |
+| **Elements** | `camunda:failedJobRetryTimeCycle`, `camunda:field`, `camunda:connector`, `camunda:inputOutput` |
+| **Constraints** | One of `camunda:class`, `camunda:delegateExpression`, `camunda:decisionRef`, `camunda:type`, or `camunda:expression` is mandatory. `camunda:resultVariable` requires `camunda:decisionRef` or `camunda:expression`. `camunda:topic` and `camunda:taskPriority` require `camunda:type="external"`. |
+
+---
+
+## Send Task
+
+A Send Task models the act of sending a message. In ASEE Flow it behaves identically to a Service Task — you provide delegation code that performs the actual sending.
+
+```xml
+<sendTask id="sendTask" camunda:class="org.camunda.bpm.MySendTaskDelegate" />
+```
+
+### Supported Extensions
+
+| Category | Items |
+|---|---|
+| **Attributes** | `camunda:asyncBefore`, `camunda:asyncAfter`, `camunda:class`, `camunda:delegateExpression`, `camunda:exclusive`, `camunda:expression`, `camunda:jobPriority`, `camunda:resultVariable`, `camunda:topic`, `camunda:type`, `camunda:taskPriority` |
+| **Elements** | `camunda:failedJobRetryTimeCycle`, `camunda:field`, `camunda:connector`, `camunda:inputOutput` |
+
+---
+
+## Receive Task
+
+A Receive Task pauses process execution and waits for a message to arrive. When the process reaches the task, the current state is committed to the persistence store, and execution resumes only when the engine receives a matching message or signal.
+
+### Message-correlated Receive Task
+
+Declare a message reference and correlate it via the `RuntimeService`:
+
+```xml
+<definitions>
+  <message id="newInvoice" name="newInvoiceMessage"/>
+  <process>
+    <receiveTask id="waitState" name="wait" messageRef="newInvoice" />
+  </process>
+</definitions>
+```
+
+```java
+runtimeService.createMessageCorrelation(subscription.getEventName())
+  .processInstanceBusinessKey("AB-123")
+  .correlate();
+```
+
+### Signal-based Receive Task (no message reference)
+
+When the task has no `messageRef`, trigger continuation by signaling the execution directly:
+
+```xml
+<receiveTask id="waitState" name="wait" />
+```
+
+```java
+ProcessInstance pi = runtimeService.startProcessInstanceByKey("receiveTask");
+Execution execution = runtimeService.createExecutionQuery()
+  .processInstanceId(pi.getId()).activityId("waitState").singleResult();
+
+runtimeService.signal(execution.getId());
+```
+
+<Note>
+  Correlation of a parallel multi-instance Receive Task is not supported because the subscription cannot be identified unambiguously.
+</Note>
+
+### Supported Extensions
+
+| Category | Items |
+|---|---|
+| **Attributes** | `camunda:asyncBefore`, `camunda:asyncAfter`, `camunda:exclusive`, `camunda:jobPriority` |
+| **Elements** | `camunda:failedJobRetryTimeCycle`, `camunda:inputOutput` |
+
+---
+
+## Manual Task
+
+A Manual Task models work that is done by someone the engine does not manage — such as a phone call or a physical inspection. The engine treats it as a pass-through activity: execution proceeds automatically without creating a task in the task list.
+
+```xml
+<manualTask id="myManualTask" name="Manual Task" />
+```
+
+### Supported Extensions
+
+| Category | Items |
+|---|---|
+| **Attributes** | `camunda:asyncBefore`, `camunda:asyncAfter`, `camunda:exclusive`, `camunda:jobPriority` |
+| **Elements** | `camunda:failedJobRetryTimeCycle`, `camunda:inputOutput` |
+
+---
+
+## Task Markers
+
+Task markers apply to any task type and modify how the engine executes the task at runtime.
+
+### Multiple Instance
+
+A multi-instance task repeats a step for each element in a collection, either sequentially or in parallel. The engine sets the following variables on each instance automatically:
+
+| Variable | Description |
+|---|---|
+| `nrOfInstances` | Total number of instances |
+| `nrOfActiveInstances` | Currently active (not yet finished) instances |
+| `nrOfCompletedInstances` | Already completed instances |
+| `loopCounter` | Index of this particular instance in the loop |
+
+**Parallel multi-instance using a collection:**
+
+```xml
+<userTask id="miTasks" name="My Task ${loopCounter}" camunda:assignee="${assignee}">
+  <multiInstanceLoopCharacteristics isSequential="false"
+     camunda:collection="${myService.resolveUsersForTask()}"
+     camunda:elementVariable="assignee">
+  </multiInstanceLoopCharacteristics>
+</userTask>
+```
+
+**Sequential multi-instance with a completion condition:**
+
+```xml
+<userTask id="miTasks" name="My Task" camunda:assignee="${assignee}">
+  <multiInstanceLoopCharacteristics isSequential="true"
+     camunda:collection="assigneeList" camunda:elementVariable="assignee">
+    <completionCondition>${nrOfCompletedInstances/nrOfInstances >= 0.6}</completionCondition>
+  </multiInstanceLoopCharacteristics>
+</userTask>
+```
+
+<Tip>
+  You can also use Camunda SPIN JSON arrays as multi-instance collections. Use `.prop('key').elements()` to return the array from a SPIN JSON variable.
+</Tip>
+
+### Compensation Marker
+
+Mark a task as a compensation handler by setting `isForCompensation="true"`. Compensation handlers must not have incoming or outgoing sequence flows and must be associated with a compensation boundary event.
+
+```xml
+<serviceTask id="undoBookHotel" isForCompensation="true" camunda:class="..." />
+```
+
+### Multi-Instance Extensions
+
+| Category | Items |
+|---|---|
+| **Attributes** | `camunda:collection`, `camunda:elementVariable`, `camunda:asyncBefore`, `camunda:asyncAfter`, `camunda:exclusive`, `camunda:jobPriority` |

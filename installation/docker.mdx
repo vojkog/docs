@@ -1,0 +1,141 @@
+---
+title: "Run ASEE Flow with Docker: Community and Enterprise Images"
+sidebarTitle: "Docker"
+description: "Start ASEE Flow with Docker in two commands. Access Cockpit, Tasklist, and Admin at localhost:8080 using Community or Enterprise Edition images."
+---
+
+Docker is the quickest way to get ASEE Flow running locally or in a containerised environment. The Community Edition images are publicly available on Docker Hub, and you can choose between the **Camunda Run** variant (recommended for most use cases) or the **Tomcat** variant depending on your needs.
+
+## Community Edition
+
+Community Edition images are hosted on [Docker Hub](https://hub.docker.com/r/camunda/camunda-bpm-platform/) and the source Dockerfiles are available on [GitHub](https://github.com/camunda/docker-camunda-bpm-platform).
+
+### Start with Camunda Run (Recommended)
+
+Camunda Run is a lightweight distribution that includes the process engine, all web applications, and the REST API. It is the recommended variant for development and containerised deployments.
+
+<Steps>
+  <Step title="Pull the Camunda Run image">
+    ```shell
+    docker pull camunda/camunda-bpm-platform:run-latest
+    ```
+  </Step>
+  <Step title="Start the container">
+    ```shell
+    docker run -d --name camunda -p 8080:8080 camunda/camunda-bpm-platform:run-latest
+    ```
+
+    The `-d` flag runs the container as a detached background process. The `-p 8080:8080` flag maps port 8080 inside the container to port 8080 on your host machine.
+  </Step>
+  <Step title="Access the web applications">
+    After a few seconds, ASEE Flow is ready. Open the following URLs in your browser:
+
+    | Application | URL |
+    |---|---|
+    | Welcome page | http://localhost:8080/camunda/app/ |
+    | Cockpit | http://localhost:8080/camunda/app/cockpit |
+    | Tasklist | http://localhost:8080/camunda/app/tasklist |
+    | Admin | http://localhost:8080/camunda/app/admin |
+    | REST API | http://localhost:8080/engine-rest/ |
+  </Step>
+</Steps>
+
+### Start with Tomcat
+
+If you need the Apache Tomcat variant of the full distribution, use the default `latest` tag instead:
+
+<Steps>
+  <Step title="Pull the Tomcat image">
+    ```shell
+    docker pull camunda/camunda-bpm-platform:latest
+    ```
+  </Step>
+  <Step title="Start the container">
+    ```shell
+    docker run -d --name camunda -p 8080:8080 camunda/camunda-bpm-platform:latest
+    ```
+  </Step>
+  <Step title="Access the web applications">
+    The same URLs apply as for the Camunda Run variant — navigate to http://localhost:8080/camunda/app/ to reach the web applications and http://localhost:8080/engine-rest/ for the REST API.
+  </Step>
+</Steps>
+
+<Tip>
+  The `latest` tag uses the Apache Tomcat distribution by default. For other distributions and available tags, see the [tag schema documentation](https://github.com/camunda/docker-camunda-bpm-platform#supported-tagsreleases) on GitHub.
+</Tip>
+
+## Comparing the Two Variants
+
+<Tabs>
+  <Tab title="Camunda Run">
+    - Lightweight pre-packaged distribution
+    - Simple YAML-based configuration — no Java knowledge required
+    - Recommended for local development, Docker-based CI pipelines, and cloud deployments
+    - Uses embedded H2 by default for quick starts (connect a standalone database for production)
+    - Image tag: `camunda/camunda-bpm-platform:run-latest`
+  </Tab>
+  <Tab title="Tomcat">
+    - Full distribution based on Apache Tomcat 9.0 / 10.1
+    - Suitable when you need a traditional servlet container deployment in Docker
+    - Pre-installs the process engine, web apps, and REST API inside Tomcat
+    - Image tag: `camunda/camunda-bpm-platform:latest`
+  </Tab>
+</Tabs>
+
+## Enterprise Edition
+
+<Note>
+  Enterprise Edition Docker images are only available to customers with an active Camunda 7 Enterprise subscription. You need valid credentials to access the private registry.
+</Note>
+
+Enterprise images are hosted on the Camunda private Docker registry at `registry.camunda.cloud`. They are built from the same Dockerfiles as the Community images but include the Enterprise Edition of the engine.
+
+<Steps>
+  <Step title="Log in to the Camunda registry">
+    ```shell
+    docker login registry.camunda.cloud
+    ```
+
+    Enter your enterprise credentials when prompted:
+
+    ```
+    Username: my.username
+    Password:
+    Login Succeeded
+    ```
+  </Step>
+  <Step title="Pull the Enterprise image">
+    Replace `{version}` with the minor version number you want to install (for example `7.22`):
+
+    ```shell
+    docker pull registry.camunda.cloud/cambpm-ee/camunda-bpm-platform-ee:{version}.0
+    ```
+  </Step>
+  <Step title="Start the container">
+    ```shell
+    docker run -d --name camunda -p 8080:8080 \
+      registry.camunda.cloud/cambpm-ee/camunda-bpm-platform-ee:{version}.0
+    ```
+  </Step>
+</Steps>
+
+If you prefer to build your own enterprise image, follow the steps in the [GitHub repository](https://github.com/camunda/docker-camunda-bpm-platform#build-a-enterprise-version).
+
+## Common Container Operations
+
+### Stop and remove the container
+
+```shell
+docker stop camunda
+docker rm camunda
+```
+
+### View container logs
+
+```shell
+docker logs -f camunda
+```
+
+### Pass environment variables
+
+The Docker image supports environment variables for configuring the database and other settings. Refer to the [database environment variables documentation](https://github.com/camunda/docker-camunda-bpm-platform#database-environment-variables) for the full list of options.

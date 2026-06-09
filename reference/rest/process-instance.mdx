@@ -1,0 +1,327 @@
+---
+title: "REST API: Query, Suspend, and Modify Process Instances"
+sidebarTitle: "Process Instances"
+description: "REST endpoints for querying process instances, getting and setting variables, suspending, deleting, and retrieving the activity instance tree."
+---
+
+Process instance endpoints let you inspect and control running process instances. You can query instances by any combination of properties, read and write their variables, suspend or resume execution, and retrieve the live activity instance tree. All paths are relative to `/engine-rest`.
+
+## Query Process Instances
+
+```
+GET /process-instance
+```
+
+Returns a list of running process instances that match the given filter criteria. All parameters are optional and combined with AND.
+
+<ParamField query="processDefinitionKey" type="string">
+  Filter instances of the definition with this BPMN key.
+</ParamField>
+
+<ParamField query="processDefinitionId" type="string">
+  Filter by the specific definition version ID.
+</ParamField>
+
+<ParamField query="businessKey" type="string">
+  Filter by the application-level business key.
+</ParamField>
+
+<ParamField query="active" type="boolean">
+  When `true`, return only unsuspended instances.
+</ParamField>
+
+<ParamField query="suspended" type="boolean">
+  When `true`, return only suspended instances.
+</ParamField>
+
+<ParamField query="withIncident" type="boolean">
+  When `true`, return only instances that have at least one open incident.
+</ParamField>
+
+<ParamField query="tenantIdIn" type="string">
+  Comma-separated list of tenant IDs to include.
+</ParamField>
+
+<ParamField query="sortBy" type="string">
+  Sort field: `instanceId`, `definitionKey`, `definitionId`, `businessKey`, `tenantId`.
+</ParamField>
+
+<ParamField query="sortOrder" type="string">
+  `asc` or `desc`.
+</ParamField>
+
+<ParamField query="firstResult" type="integer">
+  Pagination offset.
+</ParamField>
+
+<ParamField query="maxResults" type="integer">
+  Maximum number of results.
+</ParamField>
+
+**Response `200`:**
+
+```json
+[
+  {
+    "id": "anInstanceId",
+    "definitionId": "invoice:1:abc123",
+    "businessKey": "order-42",
+    "caseInstanceId": null,
+    "ended": false,
+    "suspended": false,
+    "tenantId": null,
+    "links": []
+  }
+]
+```
+
+## Get a Process Instance by ID
+
+```
+GET /process-instance/{id}
+```
+
+**Response `200`** — a single process instance object as above.
+
+## Query Process Instances (POST)
+
+For complex queries (e.g., filtering by variable values), use the POST variant:
+
+```
+POST /process-instance
+```
+
+**Request body example:**
+
+```json
+{
+  "processDefinitionKey": "invoice",
+  "variables": [
+    {
+      "name": "amount",
+      "operator": "gt",
+      "value": "1000"
+    }
+  ],
+  "sortBy": "businessKey",
+  "sortOrder": "asc",
+  "firstResult": 0,
+  "maxResults": 20
+}
+```
+
+## Get Process Instance Variables
+
+Retrieve all variables visible to a process instance:
+
+```
+GET /process-instance/{id}/variables
+```
+
+<ParamField query="deserializeValues" type="boolean">
+  When `false`, returns serialised string representations of Object variables instead of deserialising them. Defaults to `true`.
+</ParamField>
+
+**Response `200`:**
+
+```json
+{
+  "amount": {
+    "type": "Integer",
+    "value": 1500,
+    "valueInfo": {}
+  },
+  "customer": {
+    "type": "String",
+    "value": "Acme Corp",
+    "valueInfo": {}
+  }
+}
+```
+
+## Get a Single Variable
+
+```
+GET /process-instance/{id}/variables/{varName}
+```
+
+## Set a Single Variable
+
+```
+PUT /process-instance/{id}/variables/{varName}
+```
+
+**Request body:**
+
+```json
+{
+  "value": "Berlin",
+  "type": "String"
+}
+```
+
+**Response `204` — no body.**
+
+## Set Multiple Variables
+
+Update several variables in a single request:
+
+```
+POST /process-instance/{id}/variables
+```
+
+**Request body:**
+
+```json
+{
+  "modifications": {
+    "amount": {
+      "value": 2000,
+      "type": "Integer"
+    },
+    "approved": {
+      "value": true,
+      "type": "Boolean"
+    }
+  },
+  "deletions": ["legacyField"]
+}
+```
+
+<ParamField body="modifications" type="object">
+  Map of variable name to variable object for variables to create or update.
+</ParamField>
+
+<ParamField body="deletions" type="array">
+  List of variable names to delete.
+</ParamField>
+
+**Response `204` — no body.**
+
+## Delete a Single Variable
+
+```
+DELETE /process-instance/{id}/variables/{varName}
+```
+
+**Response `204` — no body.**
+
+## Suspend a Process Instance
+
+```
+PUT /process-instance/{id}/suspended
+```
+
+**Request body:**
+
+```json
+{
+  "suspended": true
+}
+```
+
+`"suspended": false` reactivates the instance.
+
+**Response `204` — no body.**
+
+## Bulk Suspend by Query
+
+Suspend (or activate) multiple instances matching a query:
+
+```
+PUT /process-instance/suspended
+```
+
+**Request body:**
+
+```json
+{
+  "processDefinitionKey": "invoice",
+  "suspended": true
+}
+```
+
+**Response `204` — no body.**
+
+## Delete a Process Instance
+
+```
+DELETE /process-instance/{id}
+```
+
+<ParamField query="skipCustomListeners" type="boolean">
+  Skip custom execution listeners during deletion.
+</ParamField>
+
+<ParamField query="skipIoMappings" type="boolean">
+  Skip I/O mappings during deletion.
+</ParamField>
+
+<ParamField query="failIfNotExists" type="boolean">
+  When `false`, silently succeeds if the instance does not exist. Defaults to `true`.
+</ParamField>
+
+**Response `204` — no body.**
+
+## Get Activity Instances
+
+Returns the live tree of activity instances for a running process instance. Use this to understand which activities are currently active and their execution hierarchy.
+
+```
+GET /process-instance/{id}/activity-instances
+```
+
+**Response `200`:**
+
+```json
+{
+  "id": "anInstanceId",
+  "activityId": "invoice",
+  "activityType": "processDefinition",
+  "childActivityInstances": [
+    {
+      "id": "approveInvoice:someExecId",
+      "activityId": "approveInvoice",
+      "activityType": "userTask",
+      "childActivityInstances": [],
+      "childTransitionInstances": [],
+      "executionIds": ["someExecId"]
+    }
+  ],
+  "childTransitionInstances": [],
+  "executionIds": ["anInstanceId"]
+}
+```
+
+## Modify a Process Instance
+
+Use the modification endpoint to cancel running activities and start new ones within the same instance. This is useful for correcting a stuck or misconfigured instance.
+
+```
+POST /process-instance/{id}/modification
+```
+
+**Request body:**
+
+```json
+{
+  "skipCustomListeners": false,
+  "skipIoMappings": false,
+  "instructions": [
+    {
+      "type": "cancel",
+      "activityInstanceId": "approveInvoice:someExecId"
+    },
+    {
+      "type": "startBeforeActivity",
+      "activityId": "reviewInvoice"
+    }
+  ]
+}
+```
+
+<ParamField body="instructions" type="array" required>
+  List of modification instructions. Supported `type` values: `cancel`, `startBeforeActivity`, `startAfterActivity`, `startTransition`.
+</ParamField>
+
+**Response `204` — no body.**

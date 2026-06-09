@@ -1,0 +1,81 @@
+---
+title: "ASEE Flow Modeler: Design BPMN, DMN, CMMN, and Forms"
+sidebarTitle: "Overview"
+description: "ASEE Flow Modeler is a desktop app for creating BPMN 2.0, DMN 1.3, and CMMN 1.1 diagrams and deploying them directly to the ASEE Flow engine."
+---
+
+ASEE Flow Modeler is a free, open-source desktop application that lets you design, edit, and deploy process models for ASEE Flow. It provides dedicated editors for BPMN 2.0 process diagrams, DMN 1.3 decision tables and decision requirement diagrams (DRDs), CMMN 1.1 case models, and Camunda Forms. Everything you model in the Modeler can be deployed directly to a running ASEE Flow engine without leaving the application.
+
+---
+
+## Supported Formats
+
+<CardGroup cols={2}>
+  <Card title="BPMN 2.0" icon="diagram-project">
+    Design executable business process diagrams. Configure execution properties — service tasks, user tasks, gateways, events, call activities, and more — using the properties panel on the right side of the editor.
+  </Card>
+  <Card title="DMN 1.3" icon="table">
+    Create decision requirement diagrams (DRDs) and decision tables. Define input and output columns, add rules, choose a hit policy, and write FEEL expressions directly in the table editor.
+  </Card>
+  <Card title="CMMN 1.1" icon="folder-tree">
+    Model adaptive case management plans with human tasks, stages, milestones, and sentries to handle knowledge-intensive, unpredictable work.
+  </Card>
+  <Card title="Camunda Forms" icon="wpforms">
+    Build task forms visually in the drag-and-drop form editor, then link them to User Tasks in your BPMN diagrams for display in Tasklist.
+  </Card>
+</CardGroup>
+
+---
+
+## Key Features
+
+- **Visual diagram editor** — drag, drop, and connect BPMN, DMN, and CMMN elements on an infinite canvas with context-pad shortcuts for fast modeling.
+- **Properties panel** — configure execution-relevant attributes (implementations, variables, listeners, timers, multi-instance markers) without editing XML.
+- **Element templates** — apply pre-built templates to service tasks and other elements to standardize how common integrations are configured across your team.
+- **Direct deployment** — deploy diagrams to any reachable ASEE Flow REST endpoint from within the Modeler using the **Deploy** button.
+- **XML editing** — switch to the raw XML view at any time to inspect or manually edit the underlying BPMN, DMN, or CMMN XML.
+- **Keyboard shortcuts** — full keyboard support for navigation, selection, copying, and element creation.
+
+---
+
+## Installing the Modeler
+
+<Steps>
+  <Step title="Download the installer">
+    Download ASEE Flow Modeler for your operating system (Windows, macOS, or Linux) from the [Camunda download page](https://camunda.com/download/modeler/).
+  </Step>
+  <Step title="Install and launch">
+    Run the installer or extract the archive and launch the executable. No additional runtime dependencies are required.
+  </Step>
+  <Step title="Open or create a file">
+    On the welcome screen, click **Create new file** and select BPMN, DMN, or Form, or open an existing `.bpmn`, `.dmn`, or `.form` file from your file system.
+  </Step>
+</Steps>
+
+<Tip>
+  ASEE Flow Modeler is compatible with ASEE Flow version 7.2.6 and above.
+</Tip>
+
+---
+
+## Deploying to ASEE Flow
+
+After finishing a diagram, click the rocket-ship **Deploy** button in the toolbar. Enter the URL of your ASEE Flow REST API (e.g., `http://localhost:8080/engine-rest`) and optionally supply HTTP Basic credentials. Click **Deploy** to push the diagram directly to the engine.
+
+Once deployed, your process or decision definition appears immediately in Cockpit and is available for instantiation through Tasklist or the REST API.
+
+---
+
+## Related Topics
+
+<CardGroup cols={3}>
+  <Card title="BPMN Modeling" icon="diagram-project" href="/modeler/bpmn">
+    Step-by-step guide for modeling BPMN processes.
+  </Card>
+  <Card title="DMN Modeling" icon="table" href="/modeler/dmn">
+    Guide for building decision tables and DRDs.
+  </Card>
+  <Card title="Forms" icon="wpforms" href="/modeler/forms">
+    Build task forms and link them to user tasks.
+  </Card>
+</CardGroup>

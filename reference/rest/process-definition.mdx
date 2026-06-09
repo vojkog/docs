@@ -1,0 +1,263 @@
+---
+title: "REST API: Deploy and Manage BPMN Process Definitions"
+sidebarTitle: "Process Definitions"
+description: "REST endpoints for deploying process resources, listing process definitions, starting instances, and suspending or activating definitions by ID or key."
+---
+
+The process definition endpoints let you deploy BPMN resources, query the definition repository, start new process instances, and control the suspension state of definitions. All paths are relative to the base URL `/engine-rest` (or `/engine/{name}` for a named engine).
+
+## Deploy a Process Definition
+
+Upload one or more process resources as a multipart deployment. The engine parses each BPMN file and stores the resulting definitions in the repository.
+
+```
+POST /deployment/create
+Content-Type: multipart/form-data
+```
+
+**Form fields:**
+
+<ParamField body="deployment-name" type="string">
+  A human-readable name for this deployment.
+</ParamField>
+
+<ParamField body="deployment-source" type="string">
+  Optional label identifying the source system or tool that created the deployment.
+</ParamField>
+
+<ParamField body="enable-duplicate-filtering" type="boolean">
+  When `true`, skips the deployment if an identical deployment already exists.
+</ParamField>
+
+<ParamField body="*" type="file">
+  One or more BPMN, CMMN, or DMN resource files. Field names become the resource names in the repository.
+</ParamField>
+
+**Response `200`:**
+
+```json
+{
+  "id": "aDeploymentId",
+  "name": "invoice-process",
+  "source": "tasklist",
+  "deploymentTime": "2024-01-15T10:00:00.000+0000",
+  "deployedProcessDefinitions": {
+    "invoice:1:abc123": {
+      "id": "invoice:1:abc123",
+      "key": "invoice",
+      "name": "Invoice Process",
+      "version": 1,
+      "resource": "invoice.bpmn"
+    }
+  }
+}
+```
+
+## List Process Definitions
+
+Query all process definitions known to the engine. Supports filtering by key, name, version, and more.
+
+```
+GET /process-definition
+```
+
+**Query parameters (selection):**
+
+<ParamField query="key" type="string">
+  Filter by the process definition key (the `id` in the BPMN XML).
+</ParamField>
+
+<ParamField query="name" type="string">
+  Filter by the process definition name.
+</ParamField>
+
+<ParamField query="version" type="integer">
+  Return only the specified version number.
+</ParamField>
+
+<ParamField query="latestVersion" type="boolean">
+  When `true`, return only the latest version of each key.
+</ParamField>
+
+<ParamField query="suspended" type="boolean">
+  Filter by suspension state.
+</ParamField>
+
+<ParamField query="sortBy" type="string">
+  Sort field: `key`, `name`, `version`, `deploymentId`, `tenantId`.
+</ParamField>
+
+<ParamField query="sortOrder" type="string">
+  `asc` or `desc`.
+</ParamField>
+
+<ParamField query="firstResult" type="integer">
+  Pagination offset.
+</ParamField>
+
+<ParamField query="maxResults" type="integer">
+  Maximum number of results to return.
+</ParamField>
+
+**Response `200`:**
+
+```json
+[
+  {
+    "id": "invoice:1:abc123",
+    "key": "invoice",
+    "name": "Invoice Process",
+    "version": 1,
+    "deploymentId": "aDeploymentId",
+    "resource": "invoice.bpmn",
+    "suspended": false,
+    "tenantId": null
+  }
+]
+```
+
+## Get a Process Definition by ID
+
+```
+GET /process-definition/{id}
+```
+
+Returns the single process definition with the given internal ID.
+
+## Get the Latest Definition by Key
+
+```
+GET /process-definition/key/{key}
+```
+
+Returns the latest deployed version of the definition identified by the given BPMN process key.
+
+## Start a Process Instance
+
+Start a new process instance from a definition. Provide initial variables and an optional business key.
+
+```
+POST /process-definition/{id}/start
+```
+
+or, using the latest definition by key:
+
+```
+POST /process-definition/key/{key}/start
+```
+
+**Request body:**
+
+```json
+{
+  "businessKey": "order-42",
+  "variables": {
+    "amount": {
+      "value": 1500,
+      "type": "Integer"
+    },
+    "customer": {
+      "value": "Acme Corp",
+      "type": "String"
+    }
+  }
+}
+```
+
+<ParamField body="businessKey" type="string">
+  Optional application-level identifier for the new instance.
+</ParamField>
+
+<ParamField body="variables" type="object">
+  Initial process variables as a map of variable name to variable object (see [variable format](/reference/rest/overview#variable-representation)).
+</ParamField>
+
+<ParamField body="caseInstanceId" type="string">
+  If starting from a CMMN case, provide the case instance ID to link them.
+</ParamField>
+
+**Response `200`:**
+
+```json
+{
+  "id": "anInstanceId",
+  "definitionId": "invoice:1:abc123",
+  "businessKey": "order-42",
+  "ended": false,
+  "suspended": false,
+  "tenantId": null,
+  "links": [
+    {
+      "method": "GET",
+      "href": "/engine-rest/process-instance/anInstanceId",
+      "rel": "self"
+    }
+  ]
+}
+```
+
+## Suspend a Process Definition
+
+Suspending a definition prevents new instances from being started and optionally suspends all existing instances.
+
+```
+PUT /process-definition/{id}/suspended
+```
+
+**Request body:**
+
+```json
+{
+  "suspended": true,
+  "includeProcessInstances": true,
+  "executionDate": null
+}
+```
+
+<ParamField body="suspended" type="boolean" required>
+  `true` to suspend, `false` to activate.
+</ParamField>
+
+<ParamField body="includeProcessInstances" type="boolean">
+  When `true`, all running instances of this definition are also suspended or activated.
+</ParamField>
+
+<ParamField body="executionDate" type="string">
+  ISO 8601 datetime at which the suspension/activation should take effect. Omit for immediate effect.
+</ParamField>
+
+**Response `204` — no body.**
+
+## Activate a Process Definition
+
+Use the same `PUT /process-definition/{id}/suspended` endpoint with `"suspended": false`.
+
+You can also suspend or activate **all versions of a definition by key**:
+
+```
+PUT /process-definition/suspended
+```
+
+**Request body:**
+
+```json
+{
+  "processDefinitionKey": "invoice",
+  "suspended": true,
+  "includeProcessInstances": false
+}
+```
+
+**Response `204` — no body.**
+
+## Delete a Deployment
+
+```
+DELETE /deployment/{id}
+```
+
+<ParamField query="cascade" type="boolean">
+  When `true`, also deletes all process instances, history, and jobs associated with this deployment.
+</ParamField>
+
+**Response `204` — no body.**

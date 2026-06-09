@@ -1,0 +1,274 @@
+---
+title: "Process Engine Configuration Reference for ASEE Flow"
+sidebarTitle: "Engine Config"
+description: "Configure the ASEE Flow process engine using camunda.cfg.xml, Spring XML, or application.yml. Covers history levels, job executor, and serialization."
+---
+
+ASEE Flow gives you several ways to configure the process engine depending on how you deploy it: via a standalone XML file (`camunda.cfg.xml`), through Spring XML bean definitions, or through Spring Boot's `application.yml`. All three approaches ultimately configure the same `ProcessEngineConfiguration` object — choose the method that matches your deployment style. This page covers the key options you set yourself, grouped by configuration approach.
+
+## ProcessEngineConfiguration Classes
+
+Before diving into individual properties, select the `ProcessEngineConfiguration` subclass that best matches your environment. Each class sets sensible defaults for a particular runtime context:
+
+| Class | When to use |
+|---|---|
+| `StandaloneProcessEngineConfiguration` | Standalone deployment; the engine manages its own transactions. |
+| `StandaloneInMemProcessEngineConfiguration` | Unit testing; uses an in-memory H2 database that is created and dropped with the engine. |
+| `SpringProcessEngineConfiguration` | Spring or Spring Boot applications; integrates with Spring transaction management. |
+| `JtaProcessEngineConfiguration` | Standalone with JTA-managed transactions. |
+
+## Configuration via `camunda.cfg.xml`
+
+The simplest way to configure a standalone engine is to place a `camunda.cfg.xml` file on your classpath. Call `ProcessEngines.getDefaultProcessEngine()` and the engine reads the file automatically.
+
+The file uses Spring's XML bean format internally, even if you are not running a full Spring application. The bean `id` must be `processEngineConfiguration`.
+
+```xml
+<beans xmlns="http://www.springframework.org/schema/beans"
+       xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+       xsi:schemaLocation="http://www.springframework.org/schema/beans
+         http://www.springframework.org/schema/beans/spring-beans.xsd">
+
+  <bean id="processEngineConfiguration"
+        class="org.camunda.bpm.engine.impl.cfg.StandaloneProcessEngineConfiguration">
+
+    <property name="jdbcUrl"      value="jdbc:h2:mem:camunda;DB_CLOSE_DELAY=1000" />
+    <property name="jdbcDriver"   value="org.h2.Driver" />
+    <property name="jdbcUsername" value="sa" />
+    <property name="jdbcPassword" value="" />
+
+    <property name="databaseSchemaUpdate" value="true" />
+
+    <property name="jobExecutorActivate" value="false" />
+
+    <property name="history" value="full" />
+  </bean>
+
+</beans>
+```
+
+If no `camunda.cfg.xml` is found, the engine falls back to looking for `activiti.cfg.xml`. If both are missing, the engine stops with an error about the missing configuration resource.
+
+You can also load the configuration file from a non-default location or bean name using the static factory methods:
+
+```java
+ProcessEngineConfiguration.createProcessEngineConfigurationFromResource("my-engine.cfg.xml");
+ProcessEngineConfiguration.createProcessEngineConfigurationFromResource("my-engine.cfg.xml", "myEngineBeanId");
+ProcessEngineConfiguration.createProcessEngineConfigurationFromInputStream(inputStream);
+```
+
+## Configuration via Java API
+
+You can configure and start the engine entirely in code, which is useful for testing or for programmatically controlled boot sequences:
+
+```java
+ProcessEngine processEngine = ProcessEngineConfiguration
+    .createStandaloneInMemProcessEngineConfiguration()
+    .setDatabaseSchemaUpdate(ProcessEngineConfiguration.DB_SCHEMA_UPDATE_FALSE)
+    .setJdbcUrl("jdbc:h2:mem:my-own-db;DB_CLOSE_DELAY=1000")
+    .setJobExecutorActivate(true)
+    .buildProcessEngine();
+```
+
+## Configuration via `bpm-platform.xml` (Apache Tomcat)
+
+When deploying to Apache Tomcat as a container-managed engine, configure the engine inside `bpm-platform.xml`:
+
+```xml
+<?xml version="1.0" encoding="UTF-8"?>
+<bpm-platform xmlns="http://www.camunda.org/schema/1.0/BpmPlatform"
+              xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+              xsi:schemaLocation="http://www.camunda.org/schema/1.0/BpmPlatform
+                http://www.camunda.org/schema/1.0/BpmPlatform">
+
+  <job-executor>
+    <job-acquisition name="default" />
+  </job-executor>
+
+  <process-engine name="default">
+    <job-acquisition>default</job-acquisition>
+    <configuration>org.camunda.bpm.engine.impl.cfg.StandaloneProcessEngineConfiguration</configuration>
+    <datasource>java:jdbc/ProcessEngine</datasource>
+
+    <properties>
+      <property name="history">full</property>
+      <property name="databaseSchemaUpdate">true</property>
+      <property name="authorizationEnabled">true</property>
+    </properties>
+
+  </process-engine>
+</bpm-platform>
+```
+
+## Spring Boot `application.yml` Properties
+
+When using the ASEE Flow Spring Boot starter, set engine properties under the `camunda.bpm` namespace in your `application.yml`. The starter translates these values into the appropriate `ProcessEngineConfiguration` calls automatically.
+
+### General Properties
+
+<ParamField path="camunda.bpm.enabled" type="boolean" default="true">
+  Disables the entire Camunda auto-configuration. Useful for excluding the engine in integration tests.
+</ParamField>
+
+<ParamField path="camunda.bpm.process-engine-name" type="string">
+  Sets the name of the process engine. Defaults to the Camunda internal default.
+</ParamField>
+
+<ParamField path="camunda.bpm.history-level" type="string" default="FULL">
+  Controls the amount of audit data the engine records. Accepted values: `NONE`, `ACTIVITY`, `AUDIT`, `FULL`, `AUTO`.
+</ParamField>
+
+<ParamField path="camunda.bpm.history-level-default" type="string" default="FULL">
+  The history level to fall back to when `history-level` is set to `AUTO` but the level cannot be determined from the database.
+</ParamField>
+
+<ParamField path="camunda.bpm.default-serialization-format" type="string">
+  Default serialization format for process variables. Defaults to the Camunda internal default.
+</ParamField>
+
+<ParamField path="camunda.bpm.default-number-of-retries" type="integer" default="3">
+  Number of times a job is retried before an incident is raised.
+</ParamField>
+
+<ParamField path="camunda.bpm.id-generator" type="string" default="strong">
+  ID generation strategy. Accepted values: `simple`, `strong`, `prefixed`. The `prefixed` strategy prepends `${spring.application.name}` to every generated ID.
+</ParamField>
+
+<ParamField path="camunda.bpm.auto-deployment-enabled" type="boolean" default="true">
+  Enables automatic deployment of BPMN, DMN, and CMMN resources found on the classpath at startup.
+</ParamField>
+
+<ParamField path="camunda.bpm.deployment-resource-pattern" type="string">
+  Glob pattern(s) controlling which resources are auto-deployed. Default includes all `.bpmn`, `.bpmn20.xml`, `.dmn`, `.dmn11.xml`, `.cmmn`, `.cmmn10.xml`, and `.cmmn11.xml` files under `classpath*:**/`.
+</ParamField>
+
+<ParamField path="camunda.bpm.job-executor-acquire-by-priority" type="boolean" default="false">
+  When `true`, the job executor acquires jobs in descending priority order.
+</ParamField>
+
+### History Level Reference
+
+The history level determines which events are persisted to the history tables. Choose the lowest level that satisfies your auditing requirements — higher levels generate more writes and consume more storage.
+
+| Level | Events recorded |
+|---|---|
+| `NONE` | No history events. |
+| `ACTIVITY` | Process instance and activity instance lifecycle events; task instance lifecycle events. |
+| `AUDIT` | Everything in `ACTIVITY`, plus process variable create/update/delete events. Only the **latest** value of each variable is stored. |
+| `FULL` | Everything in `AUDIT`, plus form property updates, user operation log entries, incidents, historic job log entries, decision instance evaluations, batch lifecycle events, identity link changes, and external task log events. |
+| `AUTO` | Reads the level already stored in the database. Falls back to `FULL` if no level is found. Use this when running multiple engines against the same schema. |
+
+Set the history level in `camunda.cfg.xml`:
+
+```xml
+<property name="history">audit</property>
+```
+
+Or in Java:
+
+```java
+ProcessEngineConfiguration
+    .createProcessEngineConfigurationFromResourceDefault()
+    .setHistory(ProcessEngineConfiguration.HISTORY_FULL)
+    .buildProcessEngine();
+```
+
+<Note>
+  The Cockpit web application works best with history level `FULL`. Lower levels disable certain history-related features in the UI.
+</Note>
+
+<Note>
+  Once the engine has written history data to the database, you cannot change the history level without a migration procedure. The level is stored in the database and validated on startup.
+</Note>
+
+### Job Executor Properties
+
+The job executor handles asynchronous tasks such as timers, asynchronous continuations, and message jobs. Configure it under `camunda.bpm.job-execution`:
+
+<ParamField path="camunda.bpm.job-execution.enabled" type="boolean" default="true">
+  Set to `false` to prevent a `JobExecutor` bean from being created. Useful for test environments where you want to trigger jobs manually.
+</ParamField>
+
+<ParamField path="camunda.bpm.job-execution.deployment-aware" type="boolean" default="false">
+  When `true`, the job executor only acquires jobs for process applications it has deployed.
+</ParamField>
+
+<ParamField path="camunda.bpm.job-execution.core-pool-size" type="integer" default="3">
+  Minimum number of threads kept alive in the executor's thread pool. Set to a value greater than `1` to enable parallel job execution.
+</ParamField>
+
+<ParamField path="camunda.bpm.job-execution.max-pool-size" type="integer" default="10">
+  Maximum number of threads that execute jobs concurrently.
+</ParamField>
+
+<ParamField path="camunda.bpm.job-execution.queue-capacity" type="integer" default="3">
+  Number of jobs that can queue while all threads are busy.
+</ParamField>
+
+<ParamField path="camunda.bpm.job-execution.lock-time-in-millis" type="integer" default="300000">
+  Duration in milliseconds for which an acquired job is locked. No other executor can acquire the same job during this window.
+</ParamField>
+
+<ParamField path="camunda.bpm.job-execution.max-jobs-per-acquisition" type="integer" default="3">
+  Maximum number of jobs fetched from the database in a single acquisition cycle.
+</ParamField>
+
+<ParamField path="camunda.bpm.job-execution.wait-time-in-millis" type="integer" default="5000">
+  Base wait time in milliseconds between acquisition cycles when fewer jobs are available than requested. Increases exponentially up to `max-wait`.
+</ParamField>
+
+<ParamField path="camunda.bpm.job-execution.max-wait" type="integer" default="60000">
+  Maximum wait time in milliseconds between acquisition cycles.
+</ParamField>
+
+<ParamField path="camunda.bpm.job-execution.wait-increase-factor" type="number" default="2">
+  Multiplier applied to wait and backoff times when their activation conditions are met repeatedly.
+</ParamField>
+
+### Serialization Properties
+
+<ParamField path="camunda.bpm.default-serialization-format" type="string">
+  Default format used when serializing process variables of complex Java types. Typical values are `application/json` (when the Spin JSON module is on the classpath) or `application/x-java-serialized-object`.
+</ParamField>
+
+### Generic Properties
+
+If a property is not exposed as a first-class `camunda.bpm.*` key, set it through the generic properties escape hatch:
+
+```yaml
+camunda:
+  bpm:
+    generic-properties:
+      properties:
+        enable-password-policy: true
+```
+
+<Warning>
+  Setting a property through `generic-properties` that is already exposed as a first-class key has no effect. Always use the first-class key for exposed properties.
+</Warning>
+
+### Complete `application.yml` Example
+
+```yaml
+camunda:
+  bpm:
+    history-level: full
+    default-number-of-retries: 3
+    id-generator: strong
+    auto-deployment-enabled: true
+    job-execution:
+      enabled: true
+      core-pool-size: 3
+      max-pool-size: 10
+      lock-time-in-millis: 300000
+      max-jobs-per-acquisition: 3
+      wait-time-in-millis: 5000
+      max-wait: 60000
+    database:
+      schema-update: true
+    authorization:
+      enabled: false
+    admin-user:
+      id: admin
+      password: admin
+```

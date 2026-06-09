@@ -1,0 +1,132 @@
+{
+  "$schema": "https://mintlify.com/docs.json",
+  "theme": "almond",
+  "name": "ASEE Flow",
+  "colors": {
+    "primary": "#7c7c7c",
+    "light": "#080808",
+    "dark": "#c9c9c9"
+  },
+  "favicon": "https://media.brand.dev/1b67b496-5d01-4945-8604-959038042371.jpg",
+  "logo": {
+    "light": "/logo/light.svg",
+    "dark": "/logo/dark.svg"
+  },
+  "navbar": {
+    "primary": {
+      "type": "button",
+      "label": "Get Started",
+      "href": "/introduction"
+    }
+  },
+  "navigation": {
+    "tabs": [
+      {
+        "tab": "Documentation",
+        "groups": [
+          {
+            "group": "Get Started",
+            "pages": [
+              "introduction",
+              "quickstart",
+              "installation/overview",
+              "installation/docker",
+              "installation/spring-boot"
+            ]
+          },
+          {
+            "group": "Core Concepts",
+            "pages": [
+              "concepts/architecture",
+              "concepts/process-engine",
+              "concepts/bpmn-overview",
+              "concepts/dmn-overview",
+              "concepts/cmmn-overview"
+            ]
+          },
+          {
+            "group": "Process Engine",
+            "pages": [
+              "engine/process-engine-api",
+              "engine/delegation-code",
+              "engine/variables",
+              "engine/external-tasks",
+              "engine/history"
+            ]
+          },
+          {
+            "group": "Integrations",
+            "pages": [
+              "integrations/spring-boot",
+              "integrations/quarkus",
+              "integrations/spring-framework",
+              "integrations/cdi-java-ee"
+            ]
+          },
+          {
+            "group": "Web Applications",
+            "pages": [
+              "webapps/cockpit",
+              "webapps/tasklist",
+              "webapps/admin"
+            ]
+          },
+          {
+            "group": "Modeler",
+            "pages": [
+              "modeler/overview",
+              "modeler/bpmn",
+              "modeler/dmn",
+              "modeler/forms"
+            ]
+          }
+        ]
+      },
+      {
+        "tab": "Reference",
+        "groups": [
+          {
+            "group": "BPMN 2.0",
+            "pages": [
+              "reference/bpmn/tasks",
+              "reference/bpmn/events",
+              "reference/bpmn/gateways",
+              "reference/bpmn/subprocesses",
+              "reference/bpmn/custom-extensions"
+            ]
+          },
+          {
+            "group": "DMN & CMMN",
+            "pages": [
+              "reference/dmn/overview",
+              "reference/dmn/decision-table",
+              "reference/cmmn/overview"
+            ]
+          },
+          {
+            "group": "REST API",
+            "pages": [
+              "reference/rest/overview",
+              "reference/rest/process-definition",
+              "reference/rest/process-instance",
+              "reference/rest/task",
+              "reference/rest/external-task"
+            ]
+          },
+          {
+            "group": "Configuration",
+            "pages": [
+              "reference/config/process-engine-config",
+              "reference/config/database",
+              "reference/config/authorization",
+              "reference/config/supported-environments"
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "footer": {
+    "socials": {}
+  }
+}

@@ -1,0 +1,103 @@
+---
+title: "Supported Environments and Requirements for ASEE Flow"
+sidebarTitle: "Environments"
+description: "Supported Java versions, application servers, databases, and web browsers for running ASEE Flow in production, with maintenance policy details."
+---
+
+ASEE Flow runs in any Java-capable environment. The environments listed on this page are those covered by the ASEE Flow QA infrastructure and are actively tested with each release. Deploying outside of these environments is possible, but production support applies only to the versions listed here.
+
+<Note>
+  Supported environments are version-specific. The entries on this page reflect the current documentation version. Always consult the documentation that matches your installed version to confirm support for your environment.
+</Note>
+
+## Java
+
+ASEE Flow requires one of the following Java versions:
+
+- **Java 11**
+- **Java 17**
+- **Java 21**
+
+Compatibility is tested with [Eclipse Temurin JDK](https://adoptium.net/). Other JDK distributions (for example, Oracle JDK, Amazon Corretto, Microsoft Build of OpenJDK) are generally compatible but are not part of the standard test matrix.
+
+## Application Servers
+
+### Application-Embedded Process Engine
+
+The embedded process engine can run in any Java application server or standalone Java application. No specific application server is required. Two dedicated starters are available:
+
+- **Camunda Spring Boot Starter** — Embeds the engine inside a Spring Boot application using an embedded Tomcat server. See the [Spring Boot integration guide](/integrations/spring-boot) for version compatibility and supported deployment scenarios.
+- **Camunda Engine Quarkus Extension** — Embeds the engine inside a Quarkus application. See the [Quarkus integration guide](/integrations/quarkus) for version compatibility and supported deployment scenarios.
+
+### Container-Managed Process Engine
+
+When deploying the engine as a shared, container-managed component alongside the Cockpit, Tasklist, and Admin web applications, use one of the following application servers:
+
+| Application Server | Supported Versions |
+|---|---|
+| Apache Tomcat | 9.0, 10.1 |
+| JBoss EAP | 7.4, 8.0 |
+| WildFly Application Server | 33.0, 35.0 |
+
+<Tip>
+  For new deployments, the Spring Boot Starter with embedded Tomcat is often the simplest path. Use a container-managed configuration when your organization already manages a shared application server or requires the engine to serve multiple applications.
+</Tip>
+
+## Databases
+
+### Supported Database Products
+
+| Database | Supported Versions |
+|---|---|
+| MySQL | 8.0 |
+| Oracle | 19c, 23ai |
+| IBM DB2 | 11.5 (IBM z/OS is excluded for all versions) |
+| PostgreSQL | 14, 15, 16, 17 |
+| Amazon Aurora PostgreSQL | Compatible with PostgreSQL 14, 15, 16 |
+| Microsoft SQL Server | 2017, 2019, 2022 |
+| Microsoft Azure SQL | SQL Server on Azure VMs, Azure SQL Managed Instance, Azure SQL Database (with Camunda-supported SQL Server compatibility levels) |
+| H2 | 2.3 |
+
+<Warning>
+  H2 is not recommended for clustered deployments. It is best suited for local development and embedded testing scenarios.
+</Warning>
+
+### Database Clustering and Replication
+
+Clustered and replicated database setups are supported provided that the database cluster guarantees **READ COMMITTED** isolation-level behavior equivalent to a standalone database. The network path between ASEE Flow and the database cluster must behave identically to a non-clustered configuration.
+
+### Required Isolation Level
+
+ASEE Flow requires **READ COMMITTED** transaction isolation. The engine validates the configured isolation level on startup and throws an exception if it differs. Setting the isolation level to REPEATABLE READS is known to cause deadlocks. See the [Database Configuration](/reference/config/database) page for details on disabling the isolation-level check.
+
+## Web Browsers
+
+The following browsers are supported for the ASEE Flow web applications (Cockpit, Tasklist, Admin):
+
+| Browser | Supported Version |
+|---|---|
+| Google Chrome | Latest stable |
+| Mozilla Firefox | Latest stable |
+| Microsoft Edge | Latest stable |
+
+## Maintenance Policy
+
+### Adding New Environments
+
+When a new version of the following environments is released, ASEE Flow targets support in the next minor release, provided the new version is available at least three months before that release date:
+
+- Java (LTS releases)
+- Spring Boot
+- WildFly Application Server
+- Oracle Database (LTS releases)
+- PostgreSQL
+
+Support timing for other environments is decided case by case, based on adoption and demand.
+
+### Removing Environments
+
+When a new version of the following environments is added, support for the oldest current version is typically discontinued in the same release:
+
+- WildFly Application Server
+
+Deviations from this policy are announced via official ASEE Flow release notes.

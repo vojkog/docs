@@ -1,0 +1,340 @@
+---
+title: "Process Variables: Reading, Writing, and Data Formats"
+sidebarTitle: "Variables"
+description: "Read and write process variables with the Java Object and Typed Value APIs, understand scope visibility rules, and choose the right serialization format."
+---
+
+Process variables are the primary mechanism for storing and sharing data within a running process instance. Every variable has a name and a value. Once set, any activity in the process can read that variable by name — subject to scope visibility rules.
+
+---
+
+## Variable Scopes and Visibility
+
+All entities that can hold variables are called **variable scopes**. In ASEE Flow these are executions (including the process instance itself) and tasks. Scopes form a parent–child hierarchy that mirrors the runtime execution tree.
+
+The visibility rules are:
+
+- A variable defined on a **parent scope** is accessible in every child scope, unless the child defines a variable with the same name (shadowing).
+- A variable defined on a **child scope** is **not** accessible from its parent.
+- Variables attached directly to a scope are called **local variables**.
+
+Variables are accessible during:
+
+- Process instantiation and message delivery
+- Task lifecycle transitions (completion, resolution)
+- Reading and writing from external code via the API
+- Delegation Code (Java Delegates, Listeners)
+- Expressions and scripts embedded in the process model
+- Historic variable queries
+
+---
+
+## Two APIs for Working with Variables
+
+ASEE Flow offers two complementary APIs:
+
+<CardGroup cols={2}>
+  <Card title="Java Object Value API" icon="cube">
+    Work with variables as plain Java objects — cast and go. Recommended for process application code where your classes are always on the classpath.
+  </Card>
+  <Card title="Typed Value API" icon="tag">
+    Wrap values in typed containers that expose serialization metadata, transient flags, and the serialized representation. Use when you need fine-grained control over how variables are stored.
+  </Card>
+</CardGroup>
+
+The following example shows both APIs side by side:
+
+```java title="BothApis.java — get and set with both APIs"
+// Java Object API: Get Variable
+Integer val1 = (Integer) execution.getVariable("val1");
+
+// Typed Value API: Get Variable
+IntegerValue typedVal2 = execution.getVariableTyped("val2");
+Integer val2 = typedVal2.getValue();
+
+Integer diff = val1 - val2;
+
+// Java Object API: Set Variable
+execution.setVariable("diff", diff);
+
+// Typed Value API: Set Variable
+IntegerValue typedDiff = Variables.integerValue(diff);
+execution.setVariable("diff", typedDiff);
+```
+
+---
+
+## Java Object Value API
+
+Use `RuntimeService` (or `DelegateExecution` inside a delegate) to get and set variables directly as Java objects.
+
+```java title="RuntimeService — set and get an object variable"
+com.example.Order order = new com.example.Order();
+runtimeService.setVariable(execution.getId(), "order", order);
+
+com.example.Order retrievedOrder =
+  (com.example.Order) runtimeService.getVariable(execution.getId(), "order");
+```
+
+`setVariable` writes to the **highest** scope in the hierarchy where the variable already exists, or creates it at the process instance level if it does not exist yet. To pin the variable to exactly the specified execution, use the local variant:
+
+```java title="RuntimeService — set and get a local variable"
+runtimeService.setVariableLocal(execution.getId(), "order", order);
+
+// Both lines below retrieve the same variable because it was set locally
+com.example.Order retrievedOrder =
+  (com.example.Order) runtimeService.getVariable(execution.getId(), "order");
+com.example.Order retrievedOrderLocal =
+  (com.example.Order) runtimeService.getVariableLocal(execution.getId(), "order");
+```
+
+### Setting Variables into a Named Scope
+
+Pass an activity ID as the third argument to set a variable directly inside a specific subprocess scope from a listener or output mapping:
+
+```xml title="process.bpmn — execution listener sets variable in named scope"
+<camunda:executionListener event="end">
+  <camunda:script scriptFormat="groovy">
+    <![CDATA[execution.setVariable("aVariable", "aValue", "aSubProcess");]]>
+  </camunda:script>
+</camunda:executionListener>
+```
+
+The variable is set **locally** in `aSubProcess` and is not propagated upward, even if it did not previously exist in that scope.
+
+---
+
+## Supported Variable Value Types
+
+<Tabs>
+  <Tab title="Primitive Types">
+    Nine primitive types map directly to standard JDK classes and can be used as query filter conditions:
+
+    | Type | Java Class |
+    |------|-----------|
+    | `boolean` | `java.lang.Boolean` |
+    | `bytes` | `byte[]` |
+    | `short` | `java.lang.Short` |
+    | `integer` | `java.lang.Integer` |
+    | `long` | `java.lang.Long` |
+    | `double` | `java.lang.Double` |
+    | `date` | `java.util.Date` |
+    | `string` | `java.lang.String` |
+    | `null` | `null` reference |
+
+    <Warning>
+    `string` values are stored in a `(n)varchar` column with a length limit of 4000 characters (2000 for Oracle). The engine does not validate length before persisting — a database-level exception is thrown if the limit is exceeded. Validate length in your application code before calling the API.
+    </Warning>
+  </Tab>
+  <Tab title="File Values">
+    The `file` type stores binary data together with metadata (filename, MIME type, encoding).
+
+    ```java title="Variables — create and read a file variable"
+    FileValue typedFileValue = Variables
+      .fileValue("addresses.txt")
+      .file(new File("path/to/the/file.txt"))
+      .mimeType("text/plain")
+      .encoding("UTF-8")
+      .create();
+    runtimeService.setVariable(execution.getId(), "fileVariable", typedFileValue);
+
+    FileValue retrievedTypedFileValue =
+      runtimeService.getVariableTyped(execution.getId(), "fileVariable");
+
+    InputStream fileContent = retrievedTypedFileValue.getValue();      // byte stream
+    String fileName         = retrievedTypedFileValue.getFilename();    // "addresses.txt"
+    String mimeType         = retrievedTypedFileValue.getMimeType();    // "text/plain"
+    String encoding         = retrievedTypedFileValue.getEncoding();    // "UTF-8"
+    ```
+
+    Because typed values are **immutable**, update a file variable by creating a new `FileValue` with the same name:
+
+    ```java title="Variables — update a file variable"
+    InputStream newContent = new FileInputStream("path/to/the/new/file.txt");
+    FileValue fileVariable = execution.getVariableTyped("addresses.txt");
+    Variables.fileValue(fileVariable.getName())
+      .file(newContent)
+      .encoding(fileVariable.getEncoding())
+      .mimeType(fileVariable.getMimeType())
+      .create();
+    ```
+  </Tab>
+  <Tab title="Object Values">
+    Custom Java objects use the `object` type and are serialized according to a configurable format.
+
+    ```java title="Variables — set an object variable with typed API"
+    com.example.Order order = new com.example.Order();
+    ObjectValue typedObjectValue = Variables.objectValue(order).create();
+    runtimeService.setVariableLocal(execution.getId(), "order", typedObjectValue);
+
+    ObjectValue retrievedTypedObjectValue =
+      runtimeService.getVariableTyped(execution.getId(), "order");
+    com.example.Order retrievedOrder =
+      (com.example.Order) retrievedTypedObjectValue.getValue();
+    ```
+
+    Access serialization metadata on the retrieved value:
+
+    ```java title="Variables — inspect serialization metadata"
+    boolean isDeserialized        = retrievedTypedObjectValue.isDeserialized();
+    String  serializationFormat   = retrievedTypedObjectValue.getSerializationDateFormat();
+    String  serializedValue       = retrievedTypedObjectValue.getValueSerialized();
+    Class<com.example.Order> cls  = retrievedTypedObjectValue.getObjectType();
+    String  className             = retrievedTypedObjectValue.getObjectTypeName();
+    ```
+
+    If the calling application does not have the object class on its classpath, suppress deserialization with the boolean overload to avoid an exception:
+
+    ```java title="Variables — skip deserialization"
+    // Pass false to skip automatic deserialization
+    ObjectValue safeValue =
+      runtimeService.getVariableTyped(execution.getId(), "order", false);
+    String serialized = safeValue.getValueSerialized(); // safe to call
+    ```
+  </Tab>
+  <Tab title="Transient Variables">
+    Transient variables are never written to the database. They exist only for the duration of the current transaction and are lost at every wait state.
+
+    ```java title="Variables — declare transient variables"
+    // Primitive transient value
+    TypedValue typedTransientStringValue = Variables.stringValue("foobar", true);
+
+    // Object transient value
+    com.example.Order order = new com.example.Order();
+    TypedValue typedTransientObjectValue = Variables.objectValue(order, true).create();
+
+    // File transient value
+    TypedValue typedTransientFileValue = Variables.fileValue("file.txt", true)
+      .file(new File("path/to/the/file.txt"))
+      .mimeType("text/plain")
+      .encoding("UTF-8")
+      .create();
+    ```
+
+    <Warning>
+    Use transient variables carefully. Any wait state (user task, external trigger, timer, message correlation) discards all transient values for that process instance.
+    </Warning>
+  </Tab>
+</Tabs>
+
+---
+
+## Object Value Serialization
+
+When you set an `object` variable, specify a serialization format via the Typed Value API. The engine then uses the matching serializer to persist the value.
+
+```java title="Variables — specify a serialization format"
+CustomerData customerData = new CustomerData();
+
+ObjectValue customerDataValue = Variables.objectValue(customerData)
+  .serializationDataFormat(Variables.SerializationDataFormats.JAVA)
+  .create();
+
+execution.setVariable("someVariable", customerDataValue);
+```
+
+The built-in serializer uses `application/x-java-serialized-object` (standard Java serialization). The engine configuration property `defaultSerializationFormat` controls the default format when none is specified.
+
+<Note>
+The ASEE Flow Spin plugin provides JSON and XML serializers that produce human-readable variable values. Use Spin-based serialization for any variable that must be viewed or edited through Tasklist or other web applications, since the built-in Java serializer produces opaque byte streams.
+</Note>
+
+You can also restore a variable from its already-serialized form:
+
+```java title="Variables — set from serialized representation"
+String serializedOrder = "...";
+ObjectValue serializedValue = Variables
+  .serializedObjectValue(serializedOrder)
+  .serializationDataFormat(Variables.SerializationDataFormats.JAVA)
+  .objectTypeName("com.example.Order")
+  .create();
+
+runtimeService.setVariableLocal(execution.getId(), "order", serializedValue);
+```
+
+<Warning>
+When setting a variable from its serialized form, the engine performs **no structural validation**. An invalid serialized value is only detected when the variable is later deserialized via `getVariableTyped`.
+
+The Java serialization format is **disabled by default** for security reasons. Use JSON or XML where possible, or explicitly enable Java serialization with the `javaSerializationFormatEnabled` configuration flag after reviewing the security implications.
+</Warning>
+
+---
+
+## Setting Multiple Typed Values at Once
+
+Build a `VariableMap` using the fluent API on the `Variables` class:
+
+```java title="Variables — set multiple typed values"
+com.example.Order order = new com.example.Order();
+
+VariableMap variables = Variables.createVariables()
+  .putValueTyped("order",          Variables.objectValue(order).create())
+  .putValueTyped("string",         Variables.stringValue("a string value"))
+  .putValueTyped("stringTransient", Variables.stringValue("foobar", true));
+
+runtimeService.setVariablesLocal(execution.getId(), variables);
+```
+
+---
+
+## Input/Output Variable Mapping
+
+Use the `camunda:inputOutput` extension element to scope variables to a specific task, event, or subprocess without requiring dedicated delegation code. This promotes reusability across process definitions.
+
+```xml title="process.bpmn — basic input/output mapping"
+<camunda:inputOutput>
+  <camunda:inputParameter name="x">foo</camunda:inputParameter>
+  <camunda:inputParameter name="willBeNull"/>
+  <camunda:outputParameter name="y">${x}</camunda:outputParameter>
+  <camunda:outputParameter name="z">${willBeNull == null}</camunda:outputParameter>
+</camunda:inputOutput>
+```
+
+Nested lists and maps are also supported:
+
+```xml title="process.bpmn — list and map in I/O mapping"
+<camunda:inputOutput>
+  <camunda:inputParameter name="x">
+    <camunda:list>
+      <camunda:value>a</camunda:value>
+      <camunda:value>${1 + 1}</camunda:value>
+      <camunda:list>
+        <camunda:value>1</camunda:value>
+        <camunda:value>2</camunda:value>
+        <camunda:value>3</camunda:value>
+      </camunda:list>
+    </camunda:list>
+  </camunda:inputParameter>
+  <camunda:outputParameter name="y">
+    <camunda:map>
+      <camunda:entry key="foo">bar</camunda:entry>
+      <camunda:entry key="map">
+        <camunda:map>
+          <camunda:entry key="hello">world</camunda:entry>
+          <camunda:entry key="camunda">bpm</camunda:entry>
+        </camunda:map>
+      </camunda:entry>
+    </camunda:map>
+  </camunda:outputParameter>
+</camunda:inputOutput>
+```
+
+A practical example maps process variables with different names into the fixed parameter names expected by a reusable calculation delegate:
+
+```xml title="process.bpmn — remapping variable names"
+<serviceTask camunda:class="org.camunda.bpm.example.ComplexCalculation">
+  <extensionElements>
+    <camunda:inputOutput>
+      <camunda:inputParameter name="userId">${id}</camunda:inputParameter>
+      <camunda:inputParameter name="costSum">${sum}</camunda:inputParameter>
+      <camunda:outputParameter name="forecast">${realisticForecast}</camunda:outputParameter>
+    </camunda:inputOutput>
+  </extensionElements>
+</serviceTask>
+```
+
+<Note>
+Output mappings are **not supported** on multi-instance constructs. Each instance would overwrite the previous instance's output variables, making the final state unpredictable. Input mappings on multi-instance constructs execute once per instance and are fully supported.
+</Note>
+
+By default, the engine attempts to run output mappings even on canceled activities (for example, when a BPMN error is thrown). Enable the `skipOutputMappingOnCanceledActivities` configuration flag to suppress output mapping on canceled activities and avoid exceptions caused by missing variables.

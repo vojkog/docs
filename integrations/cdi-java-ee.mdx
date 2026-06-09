@@ -1,0 +1,393 @@
+---
+title: "CDI and Java EE Integration for ASEE Flow Applications"
+sidebarTitle: "CDI / Java EE"
+description: "Inject ASEE Flow engine services as CDI beans, bind bean lifecycles to process instances, observe process events, and integrate JTA transactions."
+---
+
+The `camunda-engine-cdi` and `camunda-engine-cdi-jakarta` modules add a rich CDI programming model on top of the ASEE Flow process engine. You can inject the engine and its services directly into your beans, bind bean lifecycles to process instances, start processes and complete tasks declaratively with annotations, receive process events through the standard CDI event bus, and call EJBs or CDI beans from process expressions. The integration works with Jakarta EE, Java EE, and Java SE environments.
+
+<Note>
+Quarkus ArC does not fully implement CDI 2.0/4.0. If you are using the Quarkus extension, review the CDI limitations described in the [Quarkus integration guide](/integrations/quarkus#cdi-integration) before relying on the features documented here.
+</Note>
+
+## Adding the Dependency
+
+Import the Camunda BOM to manage versions, then add the CDI module appropriate for your platform.
+
+For **Java EE / Jakarta EE containers** (Wildfly, JBoss EAP, and similar):
+
+```xml
+<dependency>
+  <groupId>org.camunda.bpm</groupId>
+  <artifactId>camunda-engine-cdi</artifactId>
+</dependency>
+```
+
+For **Jakarta EE 9+ containers**:
+
+```xml
+<dependency>
+  <groupId>org.camunda.bpm</groupId>
+  <artifactId>camunda-engine-cdi-jakarta</artifactId>
+</dependency>
+```
+
+<Tip>
+Use the Maven archetype `camunda-archetype-ejb-war` to generate a fully wired CDI project from scratch. Run `mvn archetype:generate` and select the archetype from the Camunda catalog.
+</Tip>
+
+---
+
+## Built-In Beans
+
+The CDI module produces a set of beans you can inject directly wherever you need them.
+
+### Engine services
+
+Inject the engine and any service using `@Inject`:
+
+```java
+@Inject ProcessEngine processEngine;
+@Inject RepositoryService repositoryService;
+@Inject RuntimeService runtimeService;
+@Inject TaskService taskService;
+```
+
+To inject a named engine, add the `@ProcessEngineName` qualifier:
+
+```java
+@Inject
+@ProcessEngineName("myEngine")
+private ProcessEngine namedEngine;
+```
+
+### Current process instance and task
+
+```java
+@Inject ProcessInstance processInstance;
+@Inject Task currentTask;
+@Inject @BusinessKey String businessKey;
+@Inject @ProcessInstanceId String pid;
+```
+
+### Process variables
+
+Inject typed `@BusinessProcessScoped` beans by type, or inject any process variable by name using `@ProcessVariable`:
+
+```java
+@Inject
+@ProcessVariable
+private Object accountNumber;
+
+@Inject
+@ProcessVariable("accountNumber")
+private Object account;
+```
+
+Reference process variables from EL using `#{processVariables['accountNumber']}`, or reference `@Named @BusinessProcessScoped` beans directly by their CDI name.
+
+### Runtime-based engine selection
+
+To resolve the correct engine at runtime based on contextual data (such as the currently authenticated user's tenant), extend `ProcessEngineServicesProducer`:
+
+```java
+@Specializes
+public class UserAwareEngineServicesProvider extends ProcessEngineServicesProducer {
+
+  @Inject
+  private UserInfo user;
+
+  @Specializes @Produces @RequestScoped
+  public ProcessEngine processEngine() {
+    String engineForUser = user.getTenant();
+    ProcessEngine processEngine = BpmPlatform.getProcessEngineService()
+        .getProcessEngine(engineForUser);
+    if (processEngine != null) {
+      return processEngine;
+    } else {
+      return ProcessEngines.getProcessEngine(engineForUser, false);
+    }
+  }
+
+  @Specializes @Produces @RequestScoped
+  public RuntimeService runtimeService() {
+    return processEngine().getRuntimeService();
+  }
+
+  @Specializes @Produces @RequestScoped
+  public TaskService taskService() {
+    return processEngine().getTaskService();
+  }
+
+  // ... other services
+
+}
+```
+
+Clients then inject `RuntimeService` or any other service with a plain `@Inject` and the correct engine is resolved automatically for each request.
+
+---
+
+## Contextual Programming Model
+
+ASEE Flow CDI lets you associate a process instance with a CDI scope, representing a unit of work. In the default configuration, process instances are associated with the broadest active scope — the Conversation scope if active, otherwise the Request scope.
+
+### Associating a process instance with a CDI scope
+
+Use the `BusinessProcess` bean to control the association between a CDI scope and a process instance:
+
+- **Start and associate:** `businessProcess.startProcessBy*(...)` — mirrors the `RuntimeService` methods.
+- **Resume by ID:** `businessProcess.resumeProcessById(processInstanceId)`
+- **Resume a task:** `businessProcess.resumeTaskById(taskId)`
+- **Complete and disassociate:** `businessProcess.completeTask()`
+
+Because `BusinessProcess` is a `@Named` bean, you can invoke its methods directly from JSF expression language. The following JSF 2 snippet associates the current conversation with a user task whose ID comes in as a request parameter:
+
+```xml
+<f:metadata>
+  <f:viewParam name="taskId" />
+  <f:event type="preRenderView"
+           listener="#{businessProcess.startTask(taskId, true)}" />
+</f:metadata>
+```
+
+### Declarative process control with annotations
+
+Use `@StartProcess` to start a process instance automatically when a method returns:
+
+```java
+@StartProcess("authorizeBusinessTripRequest")
+public String submitRequest(BusinessTripRequest request) {
+  // do work
+  return "success";
+}
+```
+
+Use `@CompleteTask` to complete the current task when a method returns. Set `endConversation=false` if you need to keep the conversation alive after completion:
+
+```java
+@CompleteTask(endConversation=false)
+public String authorizeBusinessTrip() {
+  // do work
+  return "success";
+}
+```
+
+### @BusinessProcessScoped beans
+
+Annotate a CDI bean with `@BusinessProcessScoped` to bind its lifecycle to a process instance. ASEE Flow stores the bean's state as a process variable. These beans must implement `Serializable` and have all their dependencies be passivation-capable:
+
+```java
+@Named
+@BusinessProcessScoped
+public class BusinessTripRequest implements Serializable {
+  private static final long serialVersionUID = 1L;
+  private String startDate;
+  private String endDate;
+  // getters and setters
+}
+```
+
+When no process instance is currently active, instances of `@BusinessProcessScoped` beans are stored temporarily in the local scope (Conversation or Request). When the scope is later associated with a process instance, the bean instances are flushed to that process instance automatically.
+
+---
+
+## Expression Resolving
+
+The CDI module registers a custom EL resolver that makes CDI beans (including EJBs) available in process expression properties such as `camunda:assignee`, `camunda:expression`, and `camunda:delegateExpression`. The following user task references a CDI bean to dynamically resolve the assignee:
+
+```xml
+<userTask id="authorizeBusinessTrip"
+          name="Authorize Business Trip"
+          camunda:assignee="#{authorizingManager.account.username}" />
+```
+
+The `authorizingManager` bean is produced by a CDI producer method that queries the entity manager:
+
+```java
+@Inject
+@ProcessVariable
+private Object businessTripRequesterUsername;
+
+@Produces
+@Named
+public Employee authorizingManager() {
+  TypedQuery<Employee> query = entityManager.createQuery(
+      "SELECT e FROM Employee e WHERE e.account.username='"
+      + businessTripRequesterUsername + "'", Employee.class);
+  Employee employee = query.getSingleResult();
+  return employee.getManager();
+}
+```
+
+To call a business method on an EJB from a service task, use the `camunda:expression` extension and annotate the EJB with `@Named`:
+
+```xml
+<serviceTask camunda:expression="${myEjb.method()}" />
+```
+
+---
+
+## The CDI Event Bridge
+
+The CDI Event Bridge hooks the process engine into the standard CDI event bus so you can receive process events as typed CDI events using `@Observes`. To enable it on an embedded engine, add the parse listener to the engine configuration:
+
+```xml
+<property name="postParseListeners">
+  <list>
+    <bean class="org.camunda.bpm.engine.cdi.impl.event.CdiEventSupportBpmnParseListener" />
+  </list>
+</property>
+```
+
+### Observing events
+
+Process events have the type `BusinessProcessEvent`. Observe all events with:
+
+```java
+public void onProcessEvent(@Observes BusinessProcessEvent businessProcessEvent) {
+  // handle all process events
+}
+```
+
+Narrow down which events you receive by combining qualifier annotations:
+
+| Qualifier | Restricts to |
+|---|---|
+| `@BusinessProcessDefinition("billingProcess")` | A specific process definition |
+| `@StartActivity("shipGoods")` | Entry into a named activity |
+| `@EndActivity("shipGoods")` | Exit from a named activity |
+| `@TakeTransition` | A specific sequence flow transition |
+| `@CreateTask("approveRegistration")` | Creation of a named task |
+| `@AssignTask("approveRegistration")` | Assignment of a named task |
+| `@CompleteTask("approveRegistration")` | Completion of a named task |
+| `@DeleteTask("approveRegistration")` | Deletion of a named task |
+
+Qualifiers compose freely. To observe all events from leaving the `shipGoods` activity in the `shippingProcess`:
+
+```java
+public void beforeShippingGoods(
+    @Observes
+    @BusinessProcessDefinition("shippingProcess")
+    @EndActivity("shipGoods")
+    BusinessProcessEvent evt) {
+  // handle event
+}
+```
+
+### Transactional observers
+
+In Jakarta EE / Java EE environments you can use transactional observers to receive events only when the transaction succeeds:
+
+```java
+public void onShipmentSucceeded(
+    @Observes(during=TransactionPhase.AFTER_SUCCESS)
+    @BusinessProcessDefinition("shippingProcess")
+    @EndActivity("shipGoods")
+    BusinessProcessEvent evt) {
+  // send email to customer — only runs if transaction committed
+}
+```
+
+<Note>
+When the listener is invoked after the transaction has completed, the `DelegateTask` object returned by `BusinessProcessEvent.getTask()` cannot be used to modify variables.
+</Note>
+
+### CDI Event Bridge in a process application
+
+In a multi-application deployment with a shared process engine, you must add `CdiEventListener` as a process application event listener rather than using the parse listener approach.
+
+<Tabs>
+  <Tab title="Servlet Process Application">
+    ```java
+    @ProcessApplication
+    public class InvoiceProcessApplication extends ServletProcessApplication {
+
+      protected CdiEventListener cdiEventListener = new CdiEventListener();
+
+      public ExecutionListener getExecutionListener() {
+        return cdiEventListener;
+      }
+
+      public TaskListener getTaskListener() {
+        return cdiEventListener;
+      }
+    }
+    ```
+  </Tab>
+  <Tab title="EJB Process Application">
+    ```java
+    @Singleton
+    @Startup
+    @ConcurrencyManagement(ConcurrencyManagementType.BEAN)
+    @TransactionAttribute(TransactionAttributeType.REQUIRED)
+    @ProcessApplication
+    @Local(ProcessApplicationInterface.class)
+    public class MyEjbProcessApplication extends EjbProcessApplication {
+
+      protected CdiEventListener cdiEventListener = new CdiEventListener();
+
+      @PostConstruct
+      public void start() {
+        deploy();
+      }
+
+      @PreDestroy
+      public void stop() {
+        undeploy();
+      }
+
+      public ExecutionListener getExecutionListener() {
+        return cdiEventListener;
+      }
+
+      public TaskListener getTaskListener() {
+        return cdiEventListener;
+      }
+    }
+    ```
+  </Tab>
+</Tabs>
+
+---
+
+## JTA Transaction Integration
+
+The process engine transaction management can participate in JTA and Jakarta Transactions. Choose the engine configuration class that matches your container:
+
+| Configuration class | Use when |
+|---|---|
+| `JtaProcessEngineConfiguration` | JTA integration only |
+| `JakartaTransactionProcessEngineConfiguration` | Jakarta Transactions integration only |
+| `CdiJtaProcessEngineConfiguration` | JTA + CDI expression resolution |
+
+For JTA integration on a container, configure the engine through `SpringProcessEngineConfiguration` to leverage the Spring transaction abstraction layer.
+
+<Warning>
+When you configure a transaction manager, verify that it actually manages the data source configured for the engine. A mismatch causes the data source to work in auto-commit mode, which can lead to database inconsistencies.
+</Warning>
+
+### Shared process engine
+
+The shared process engine distributions for Wildfly and JBoss EAP provide JTA / Jakarta Transactions integration out of the box — no additional configuration is needed.
+
+### Integrating business logic into engine transactions
+
+Combine your domain logic with engine API calls in the same JTA transaction using `@Transactional`:
+
+```java
+@Named
+@Dependent
+public class MyBean {
+
+  @Inject
+  public RuntimeService runtimeService;
+
+  @Transactional
+  public void doSomethingTransactional() {
+    // Domain model changes and the engine API call share the same transaction
+    runtimeService.startProcessInstanceByKey("my-process");
+  }
+
+}
+```

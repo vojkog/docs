@@ -1,0 +1,370 @@
+---
+title: "REST API: Query, Claim, Complete, and Delegate User Tasks"
+sidebarTitle: "Tasks"
+description: "REST endpoints for querying tasks, claiming, unclaiming, completing, delegating, resolving, and managing task variables and form keys."
+---
+
+The task endpoints expose all user task interactions: querying by assignee, candidate group, or process variable; claiming and releasing tasks; completing with form data; and reading or writing task-level variables. All paths are relative to `/engine-rest`.
+
+## Query Tasks
+
+```
+GET /task
+```
+
+Returns all tasks that match the given filter criteria. All parameters are optional and combined with AND.
+
+<ParamField query="assignee" type="string">
+  Return tasks assigned to this user.
+</ParamField>
+
+<ParamField query="assigneeLike" type="string">
+  Return tasks where the assignee matches this SQL `LIKE` pattern.
+</ParamField>
+
+<ParamField query="candidateGroup" type="string">
+  Return tasks offered to this candidate group (unassigned tasks only).
+</ParamField>
+
+<ParamField query="candidateUser" type="string">
+  Return tasks offered to this candidate user (unassigned tasks only).
+</ParamField>
+
+<ParamField query="processInstanceId" type="string">
+  Filter by the parent process instance ID.
+</ParamField>
+
+<ParamField query="processDefinitionKey" type="string">
+  Filter by the BPMN process key.
+</ParamField>
+
+<ParamField query="name" type="string">
+  Filter by exact task name.
+</ParamField>
+
+<ParamField query="nameLike" type="string">
+  Filter by task name with SQL `LIKE` pattern.
+</ParamField>
+
+<ParamField query="dueDate" type="string">
+  Filter by exact due date (ISO 8601).
+</ParamField>
+
+<ParamField query="dueBefore" type="string">
+  Return tasks due before this date.
+</ParamField>
+
+<ParamField query="dueAfter" type="string">
+  Return tasks due after this date.
+</ParamField>
+
+<ParamField query="priority" type="integer">
+  Filter by task priority.
+</ParamField>
+
+<ParamField query="unassigned" type="boolean">
+  When `true`, return only tasks with no assignee.
+</ParamField>
+
+<ParamField query="sortBy" type="string">
+  Sort field: `taskId`, `name`, `priority`, `assignee`, `created`, `dueDate`, `processInstanceId`, `caseInstanceId`, `tenantId`.
+</ParamField>
+
+<ParamField query="sortOrder" type="string">
+  `asc` or `desc`.
+</ParamField>
+
+<ParamField query="firstResult" type="integer">
+  Pagination offset.
+</ParamField>
+
+<ParamField query="maxResults" type="integer">
+  Maximum number of results.
+</ParamField>
+
+**Response `200`:**
+
+```json
+[
+  {
+    "id": "aTaskId",
+    "name": "Approve Invoice",
+    "assignee": "alice",
+    "created": "2024-01-15T09:00:00.000+0000",
+    "due": "2024-01-16T09:00:00.000+0000",
+    "followUp": null,
+    "delegationState": null,
+    "description": null,
+    "executionId": "anExecutionId",
+    "owner": null,
+    "parentTaskId": null,
+    "priority": 50,
+    "processDefinitionId": "invoice:1:abc123",
+    "processInstanceId": "anInstanceId",
+    "caseDefinitionId": null,
+    "caseInstanceId": null,
+    "caseExecutionId": null,
+    "taskDefinitionKey": "approveInvoice",
+    "suspended": false,
+    "formKey": null,
+    "tenantId": null
+  }
+]
+```
+
+## Query Tasks (POST)
+
+For complex queries including variable filters or OR conditions, use the POST variant:
+
+```
+POST /task
+```
+
+**Request body example:**
+
+```json
+{
+  "assignee": "alice",
+  "processVariables": [
+    {
+      "name": "amount",
+      "operator": "gt",
+      "value": "500"
+    }
+  ],
+  "orQueries": [
+    {
+      "name": "Approve Invoice",
+      "priority": 80
+    }
+  ],
+  "sortBy": "created",
+  "sortOrder": "asc",
+  "firstResult": 0,
+  "maxResults": 50
+}
+```
+
+## Get a Task by ID
+
+```
+GET /task/{id}
+```
+
+Returns a single task object as shown above.
+
+## Claim a Task
+
+Assign a task to a specific user. The task must not already be claimed.
+
+```
+POST /task/{id}/claim
+```
+
+**Request body:**
+
+```json
+{
+  "userId": "alice"
+}
+```
+
+**Response `204` — no body.**
+
+## Unclaim a Task
+
+Remove the current assignee so the task returns to the candidate pool.
+
+```
+POST /task/{id}/unclaim
+```
+
+No request body required.
+
+**Response `204` — no body.**
+
+## Complete a Task
+
+Mark a task as done, optionally providing updated variable values.
+
+```
+POST /task/{id}/complete
+```
+
+**Request body:**
+
+```json
+{
+  "variables": {
+    "approved": {
+      "value": true,
+      "type": "Boolean"
+    },
+    "comment": {
+      "value": "Looks good.",
+      "type": "String"
+    }
+  }
+}
+```
+
+<ParamField body="variables" type="object">
+  Variables to set on the process instance scope when completing the task. Uses the standard [variable format](/reference/rest/overview#variable-representation).
+</ParamField>
+
+**Response `204` — no body.**
+
+<Note>
+If the task has a `formKey`, completing it via the REST API bypasses form validation. Validate form data in your application before calling this endpoint.
+</Note>
+
+## Resolve a Task
+
+When a task has been delegated to another user, the delegate resolves it to return control to the owner:
+
+```
+POST /task/{id}/resolve
+```
+
+**Request body:**
+
+```json
+{
+  "variables": {
+    "resolution": {
+      "value": "Accepted",
+      "type": "String"
+    }
+  }
+}
+```
+
+**Response `204` — no body.**
+
+## Delegate a Task
+
+Assign a task to another user (the delegate) while keeping the original owner:
+
+```
+POST /task/{id}/delegate
+```
+
+**Request body:**
+
+```json
+{
+  "userId": "bob"
+}
+```
+
+**Response `204` — no body.**
+
+## Set Task Assignee
+
+Directly set the assignee without claiming semantics:
+
+```
+POST /task/{id}/assignee
+```
+
+**Request body:**
+
+```json
+{
+  "userId": "carol"
+}
+```
+
+**Response `204` — no body.**
+
+## Task Variables
+
+### Get All Variables
+
+```
+GET /task/{id}/variables
+```
+
+<ParamField query="deserializeValues" type="boolean">
+  When `false`, returns serialised representations of Object variables.
+</ParamField>
+
+**Response `200`** — map of variable name to variable object.
+
+### Get a Single Variable
+
+```
+GET /task/{id}/variables/{varName}
+```
+
+### Set a Single Variable
+
+```
+PUT /task/{id}/variables/{varName}
+```
+
+**Request body:**
+
+```json
+{
+  "value": "approved",
+  "type": "String"
+}
+```
+
+**Response `204` — no body.**
+
+### Set Multiple Variables
+
+```
+POST /task/{id}/variables
+```
+
+**Request body:**
+
+```json
+{
+  "modifications": {
+    "decision": {
+      "value": "approved",
+      "type": "String"
+    }
+  },
+  "deletions": ["draft"]
+}
+```
+
+**Response `204` — no body.**
+
+### Delete a Variable
+
+```
+DELETE /task/{id}/variables/{varName}
+```
+
+**Response `204` — no body.**
+
+## Get the Task Form Key
+
+Retrieve the form key associated with a task, which identifies which form the UI should render:
+
+```
+GET /task/{id}/form
+```
+
+**Response `200`:**
+
+```json
+{
+  "key": "embedded:app:forms/approve-invoice.html",
+  "contextPath": "/invoice"
+}
+```
+
+## Get Rendered Task Form
+
+```
+GET /task/{id}/rendered-form
+```
+
+Returns the rendered HTML for a generated form as plain HTML.

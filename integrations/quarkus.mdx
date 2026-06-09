@@ -1,0 +1,270 @@
+---
+title: "Quarkus Extension Integration for ASEE Flow Process Engine"
+sidebarTitle: "Quarkus"
+description: "Embed the ASEE Flow engine in Quarkus using the Quarkus Extension. Configure CDI, datasources, job executor, and match engine versions."
+---
+
+The ASEE Flow Quarkus Extension pre-configures the process engine inside a Quarkus application so you can deploy a workflow-capable executable JAR with a single embedded engine. The extension integrates with Quarkus ArC (CDI), the Quarkus datasource layer, and the Jakarta Transaction Manager, giving you full programmatic control over deployments and transactions without any additional setup. If you are new to Quarkus, start with the [Quarkus Getting Started guide](https://quarkus.io/get-started/).
+
+## Adding the Dependency
+
+Add the following dependency to your `pom.xml` to enable ASEE Flow auto-configuration in Quarkus:
+
+<CodeGroup>
+```xml Maven
+<dependency>
+  <groupId>org.camunda.bpm.quarkus</groupId>
+  <artifactId>camunda-bpm-quarkus-engine</artifactId>
+  <version>7.23.0</version>
+</dependency>
+```
+```groovy Gradle
+implementation 'org.camunda.bpm.quarkus:camunda-bpm-quarkus-engine:7.23.0'
+```
+</CodeGroup>
+
+## Supported Deployment Scenario
+
+ASEE Flow supports the following deployment scenario with Quarkus:
+
+- **Executable JAR with one embedded process engine.**
+
+Other configurations may work but are not tested or supported.
+
+---
+
+## Process Engine Configuration
+
+The extension uses `QuarkusProcessEngineConfiguration` to configure the engine. The following defaults apply out of the box:
+
+| Property | Description | Default |
+|---|---|---|
+| `jobExecutorActivate` | Job executor is activated on startup | `true` |
+| `transactionsExternallyManaged` | Transactions are managed by the Jakarta Transaction Manager | `true` |
+| `databaseSchemaUpdate` | Automatically create or update the schema | `true` |
+| `idGenerator` | UUID generator | `StrongUuidGenerator` |
+| `history` | History level | `full` |
+| `jdbcUrl` / `jdbcUsername` / … | No JDBC properties — use a Quarkus datasource instead | `null` |
+
+### Configuring via application.properties
+
+You can set any process engine property under the `quarkus.camunda` prefix. Convert property names from `camelCase` to `kebab-case`:
+
+```properties
+quarkus.camunda.generic-config.cmmn-enabled=false
+quarkus.camunda.generic-config.dmn-enabled=false
+quarkus.camunda.generic-config.history=none
+```
+
+### Configuring programmatically
+
+Provide a `QuarkusProcessEngineConfiguration` CDI bean to set properties in code. Properties defined in a Quarkus config source always take precedence over values set in the bean:
+
+```java
+@ApplicationScoped
+public class MyCustomEngineConfig extends QuarkusProcessEngineConfiguration {
+  public MyCustomEngineConfig() {
+    setProcessEngineName("customEngine");
+  }
+}
+```
+
+<Note>
+If you also define `quarkus.camunda.generic-config.process-engine-name=quarkusEngine` in `application.properties`, the config-source value wins because Quarkus config sources have a higher ordinal than the CDI bean.
+</Note>
+
+---
+
+## Job Executor Configuration
+
+Configure job executor properties under the `quarkus.camunda.job-executor` prefix, again converting `camelCase` to `kebab-case`:
+
+```properties
+quarkus.camunda.job-executor.generic-config.max-jobs-per-acquisition=5
+quarkus.camunda.job-executor.generic-config.lock-time-in-millis=500000
+quarkus.camunda.job-executor.generic-config.wait-time-in-millis=7000
+quarkus.camunda.job-executor.generic-config.max-wait=65000
+```
+
+The Quarkus extension also exposes thread-pool settings that cannot be set through `QuarkusProcessEngineConfiguration`:
+
+| Property | Description | Default |
+|---|---|---|
+| `quarkus.camunda.job-executor.thread-pool.max-pool-size` | Maximum threads in the executor pool | `10` |
+| `quarkus.camunda.job-executor.thread-pool.queue-size` | Work queue capacity | `3` |
+
+---
+
+## Datasource Configuration
+
+The extension integrates with a JDBC connection pool and a Jakarta Transaction Manager provided by Quarkus. A datasource is required to run the engine.
+
+By default, the primary Quarkus datasource is used. When you have multiple datasources, select the one for the engine by name:
+
+```properties
+quarkus.datasource.engine-datasource.db-kind=oracle
+quarkus.datasource.engine-datasource.username=my-username
+quarkus.datasource.engine-datasource.password=my-password
+quarkus.datasource.engine-datasource.jdbc.url=jdbc:oracle:thin:@localhost:1521:ORCL
+
+quarkus.camunda.datasource=engine-datasource
+```
+
+| Property | Description | Default |
+|---|---|---|
+| `quarkus.camunda.datasource` | Name of the Quarkus datasource to use | primary datasource |
+
+---
+
+## Resource Deployments
+
+The Quarkus extension supports only **programmatic deployments**. Observe the `CamundaEngineStartupEvent` CDI event to deploy resources after the engine has bootstrapped successfully:
+
+```java
+@ApplicationScoped
+public class MyConfig {
+
+  @Inject
+  RepositoryService repositoryService;
+
+  public void createDeployment(@Observes CamundaEngineStartupEvent event) {
+    repositoryService.createDeployment()
+        .addClasspathResource("resources/bpmn/simpleProcess.bpmn")
+        .deploy();
+  }
+
+}
+```
+
+You can observe `CamundaEngineStartupEvent` in multiple methods to create multiple named deployments with fine-grained resource control:
+
+```java
+public void createDeployment1(@Observes CamundaEngineStartupEvent event) {
+  repositoryService.createDeployment()
+      .name("deployment-1")
+      .addClasspathResource("resources/bpmn/one/simpleProcess1.bpmn")
+      .deploy();
+}
+
+public void createDeployment2(@Observes CamundaEngineStartupEvent event) {
+  repositoryService.createDeployment()
+      .name("deployment-2")
+      .addClasspathResource("resources/bpmn/two/simpleProcess2.bpmn")
+      .deploy();
+}
+```
+
+---
+
+## CDI Integration
+
+The extension integrates the `camunda-engine-cdi-jakarta` module directly into Quarkus ArC. You can inject engine services and process instances as CDI beans. For the full CDI programming model, refer to the [CDI and Java EE Integration](/integrations/cdi-java-ee) guide.
+
+Because Quarkus ArC implements only a subset of CDI 4.0, some features of the `camunda-engine-cdi-jakarta` module work with restrictions.
+
+<Warning>
+The following limitations apply when using the CDI module with Quarkus ArC. Test your application carefully before deploying to production.
+</Warning>
+
+<Steps>
+  <Step title="Limited JUEL Expression Resolution">
+    Quarkus ArC does not support `BeanManager#getELResolver`, so you can reference CDI beans in model expressions but cannot call methods on them.
+
+    - **Supported:** `${myService}`
+    - **Unsupported:** `${myService.checkCondition('foo')}`
+  </Step>
+  <Step title="Scope Restrictions">
+    The contextual programming model supports associating a process instance with Conversation Scope or Request Scope. Quarkus ArC only supports **Request Scope**.
+  </Step>
+  <Step title="@StartProcess Variable Injection">
+    Quarkus tries to auto-inject fields annotated with `@Qualifier` annotations. This interferes with `@ProcessVariable` fields inside `@StartProcess` methods. To work around this, set variables programmatically:
+
+    ```java
+    @Dependent
+    public class ProcessController {
+
+      String myProcessVariable;
+
+      @StartProcess("keyOfTheProcess")
+      public void startProcessByKey() {
+        myProcessVariable = "my-value";
+        process.setVariable("myProcessVariable", myProcessVariable);
+      }
+
+    }
+    ```
+  </Step>
+  <Step title="@BusinessProcessScoped Limitations">
+    Passivation (serialization validation at startup) is unsupported in Quarkus. If your `@BusinessProcessScoped` beans do not implement `java.io.Serializable`, the engine throws an exception at runtime when it tries to persist them as process variables.
+
+    Programmatic destruction of `@BusinessProcessScoped` bean instances is also unsupported — calls to `Instance#destroy` and `InjectableContext#destroy` throw `UnsupportedOperationException`.
+  </Step>
+  <Step title="Task Form Beans Unavailable">
+    Conversational scope is not supported by Quarkus ArC, so the following beans are not available out of the box: `TaskForm`, `FoxTaskForm`, and `CamundaTaskForm`. Provide custom beans with appropriate scopes if you need equivalent behavior.
+  </Step>
+</Steps>
+
+---
+
+## Full Configuration Example
+
+The following `application.properties` file demonstrates a complete Quarkus configuration including a custom datasource, engine settings, and job executor tuning:
+
+```properties
+# Process engine configuration
+quarkus.camunda.generic-config.cmmn-enabled=false
+quarkus.camunda.generic-config.dmn-enabled=false
+quarkus.camunda.generic-config.history=none
+
+# Job executor configuration
+quarkus.camunda.job-executor.thread-pool.max-pool-size=12
+quarkus.camunda.job-executor.thread-pool.queue-size=5
+quarkus.camunda.job-executor.generic-config.max-jobs-per-acquisition=5
+quarkus.camunda.job-executor.generic-config.lock-time-in-millis=500000
+quarkus.camunda.job-executor.generic-config.wait-time-in-millis=7000
+quarkus.camunda.job-executor.generic-config.max-wait=65000
+quarkus.camunda.job-executor.generic-config.backoff-time-in-millis=5
+
+# Custom datasource
+quarkus.datasource.my-datasource.db-kind=h2
+quarkus.datasource.my-datasource.username=camunda
+quarkus.datasource.my-datasource.password=camunda
+quarkus.datasource.my-datasource.jdbc.url=jdbc:h2:mem:camunda;TRACE_LEVEL_FILE=0;DB_CLOSE_ON_EXIT=FALSE
+quarkus.camunda.datasource=my-datasource
+```
+
+---
+
+## Version Compatibility
+
+Each version of the ASEE Flow Quarkus Extension is bound to a specific engine version and Quarkus version. Only the combinations below are recommended for production use.
+
+| Engine version | Quarkus version |
+|---|---|
+| 7.16.x, 7.17.x | 2.1.x.Final |
+| 7.18.x | 2.8.x.Final |
+| 7.19.x | 2.16.x.Final |
+| 7.20.x | 3.2.x.Final |
+| 7.21.x | 3.8.x |
+| 7.22.x | 3.15.x |
+| 7.23.x | 3.20.x |
+
+To override the Quarkus version (for example, to pick up a bug-fix release), pin it via `dependencyManagement` in your `pom.xml`:
+
+```xml
+<dependencyManagement>
+  <dependencies>
+    <dependency>
+      <groupId>io.quarkus.platform</groupId>
+      <artifactId>quarkus-bom</artifactId>
+      <version>${quarkus.framework.version}</version>
+      <type>pom</type>
+      <scope>import</scope>
+    </dependency>
+  </dependencies>
+</dependencyManagement>
+```
+
+<Note>
+Any Quarkus version you introduce through this override must still be confirmed as compatible with your ASEE Flow engine version before using it in production.
+</Note>

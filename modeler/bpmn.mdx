@@ -1,0 +1,148 @@
+---
+title: "Create BPMN 2.0 Diagrams with the ASEE Flow Modeler"
+sidebarTitle: "BPMN Modeling"
+description: "Design executable BPMN 2.0 process diagrams in ASEE Flow Modeler: place tasks, events, gateways, configure properties, and deploy to the engine."
+---
+
+ASEE Flow Modeler provides a full BPMN 2.0 editor for designing executable process diagrams. You can place any BPMN element from the context pad or the left-side element palette, connect elements with sequence flows, and configure all execution-relevant properties in the panel on the right. The resulting `.bpmn` file can be deployed directly to the ASEE Flow engine.
+
+---
+
+## Creating a New BPMN Diagram
+
+<Steps>
+  <Step title="Open a new file">
+    Launch ASEE Flow Modeler, click **Create new file** on the welcome screen, and select **BPMN Diagram**. A canvas with a default start event appears.
+  </Step>
+  <Step title="Place your first task">
+    Click the start event to open the context pad (the blue ring of icons around the element). Click the **Task** icon (rectangle) to append a task connected by a sequence flow. Alternatively, drag a Task from the element palette on the left onto the canvas.
+  </Step>
+  <Step title="Add more elements">
+    Continue appending elements from the context pad or dragging from the palette. Use **Gateways** to model branching logic, **Intermediate Events** for delays or messages, and **End Events** to close each path.
+  </Step>
+  <Step title="Change an element's type">
+    Click any element, then click the wrench icon in the context pad to morph it into a different BPMN type (e.g., change a plain Task into a Service Task or User Task).
+  </Step>
+  <Step title="Label elements">
+    Double-click any element or sequence flow to enter a label. Clear, descriptive names make diagrams self-documenting.
+  </Step>
+  <Step title="Save the diagram">
+    Press **Ctrl+S** (or **Cmd+S** on macOS) to save. Diagrams are saved as standard `.bpmn` XML files and can be shared, committed to version control, or opened by any BPMN-compatible tool.
+  </Step>
+</Steps>
+
+---
+
+## Configuring Execution Properties
+
+Select any BPMN element and open the **Properties Panel** on the right side of the screen. The panel adapts to the selected element type and exposes the execution-relevant attributes.
+
+### General Properties
+
+Every element has an **ID** (the engine's technical identifier) and an optional **Name** (the human-readable label). You can also set **Documentation** notes that appear in Cockpit's Documentation tab.
+
+### Task Types and Implementations
+
+<Tabs>
+  <Tab title="Service Task">
+    Automates work by invoking Java code or an external handler. Set the **Implementation** to one of:
+
+    - **Java Class** — provide the fully-qualified class name of a `JavaDelegate` implementation.
+    - **Expression** — enter a JUEL expression that resolves to a `JavaDelegate` or returns a value (e.g., `${myService.execute(execution)}`).
+    - **Delegate Expression** — enter an expression that resolves to a `JavaDelegate` bean (e.g., `${myDelegate}`).
+    - **External** — configure the task as an external task; provide a **Topic Name** so an external worker can subscribe.
+    - **Connector** — configure a built-in Camunda Connector (e.g., HTTP, SOAP) with connector ID, input parameters, and output parameters.
+  </Tab>
+  <Tab title="User Task">
+    Pauses the process and waits for a human to complete a form. Configure:
+
+    - **Assignee** — a user ID or JUEL expression (e.g., `${initiator}`).
+    - **Candidate Users** — comma-separated user IDs who can claim the task.
+    - **Candidate Groups** — comma-separated group names.
+    - **Due Date** and **Follow-up Date** — static ISO 8601 dates or expressions.
+    - **Priority** — an integer or expression.
+    - **Form** — link an embedded Camunda Form (see [Forms](/modeler/forms)) or specify an external form key.
+  </Tab>
+  <Tab title="Script Task">
+    Executes a script inline. Select a **Script Format** (e.g., `groovy`, `javascript`, `python`) and enter the script body or provide a **Resource** path to an external script file. Optionally set a **Result Variable** to capture the script's return value.
+  </Tab>
+  <Tab title="Business Rule Task">
+    Evaluates a DMN decision. Set the **Implementation** to **DMN** and enter the **Decision Ref** (the decision definition key). Choose whether to map the decision result to a process variable via the **Result Variable** and **Map Decision Result** settings.
+  </Tab>
+  <Tab title="Send / Receive Task">
+    A **Send Task** throws a message (configure via a message reference). A **Receive Task** waits until a correlated message arrives; configure its **Message Name** to match the correlation key used by the sender.
+  </Tab>
+  <Tab title="Call Activity">
+    Calls a separate process as a sub-process. Set **Called Element** to the `processDefinitionKey` of the target process. Use the **In Mappings** and **Out Mappings** to pass variables between the parent and child.
+  </Tab>
+</Tabs>
+
+### Events
+
+Select a start, intermediate, or end event and use the wrench icon or the context pad to assign an event type:
+
+| Event type | Usage |
+|---|---|
+| **Timer** | Start a process on a schedule, delay execution, or trigger a boundary interruption. Use ISO 8601 date, duration, or cycle expressions. |
+| **Message** | Correlate external messages to a running instance or start a new one. Provide a **Message Name** that callers use to correlate. |
+| **Error** | Catch or throw BPMN errors. Define an **Error Code** that matches the thrown error. |
+| **Signal** | Broadcast or catch a signal across process instances. Provide a **Signal Name**. |
+| **Escalation** | Propagate exceptions upward through embedded subprocesses. |
+| **Compensation** | Model undo logic for completed activities. |
+| **Terminate (end)** | Immediately cancel all tokens in the current scope when reached. |
+
+### Gateways
+
+<CardGroup cols={2}>
+  <Card title="Exclusive Gateway (XOR)" icon="code-branch">
+    Routes the token down exactly one path. Set a condition expression on each outgoing sequence flow. Mark one flow as the **Default Flow** to use when no condition matches.
+  </Card>
+  <Card title="Parallel Gateway (AND)" icon="split">
+    Splits execution into multiple concurrent paths (fork) or waits until all paths complete (join). No conditions are needed.
+  </Card>
+  <Card title="Inclusive Gateway (OR)" icon="diagram-project">
+    Routes to one or more paths whose conditions evaluate to true. The join waits for all active paths to complete.
+  </Card>
+  <Card title="Event-Based Gateway" icon="bolt">
+    Waits for the first of several competing events (timers, messages, signals) and routes to the path whose event occurs first.
+  </Card>
+</CardGroup>
+
+### Asynchronous Continuations
+
+In the **Asynchronous Continuations** section of the properties panel, enable **Async Before** or **Async After** to insert a transaction boundary before or after a flow node. This makes the activity resilient to failures — the Job Executor retries the activity if it fails, and the engine persists state before or after the activity independently of the surrounding transaction.
+
+### Multi-Instance Markers
+
+Select a task and enable **Multi Instance** in the properties panel to execute the task multiple times:
+
+- **Sequential** — each iteration runs after the previous one completes.
+- **Parallel** — all iterations run concurrently.
+
+Provide a **Collection** expression (the variable holding the list) and an **Element Variable** name to access each item within the task.
+
+---
+
+## Using the XML Editor
+
+Switch to the **XML Editor** tab at the bottom of the Modeler window to view and edit the raw BPMN XML. This is useful for applying advanced configurations not exposed in the properties panel. Any changes in the XML editor are immediately reflected in the diagram view.
+
+---
+
+## Deploying Your Process
+
+<Steps>
+  <Step title="Click Deploy">
+    Click the rocket-ship **Deploy current diagram** button in the top toolbar.
+  </Step>
+  <Step title="Enter the engine URL">
+    Provide the REST API endpoint of your running ASEE Flow engine (e.g., `http://localhost:8080/engine-rest`). Optionally enter HTTP Basic credentials if your engine requires authentication.
+  </Step>
+  <Step title="Confirm deployment">
+    Click **Deploy**. The Modeler sends the `.bpmn` file to the engine's deployment endpoint. A success notification confirms the deployment. The process definition is now visible in Cockpit and can be started from Tasklist or the REST API.
+  </Step>
+</Steps>
+
+<Tip>
+  After deploying, open Cockpit at [http://localhost:8080/camunda/app/cockpit](http://localhost:8080/camunda/app/cockpit) to verify the process definition appears and check for any configuration issues.
+</Tip>

@@ -1,0 +1,232 @@
+---
+title: "DMN Decision Table: Inputs, Outputs, and Hit Policies"
+sidebarTitle: "Decision Tables"
+description: "DMN 1.3 decision table reference: input clauses, output clauses, hit policies (UNIQUE, FIRST, COLLECT, and more), FEEL expressions, and type coercion."
+---
+
+A DMN decision table represents decision logic as a set of rules organised into input columns and output columns. Each row is a rule: when all of its input entries match the evaluated input expressions, its output entries are added to the result. The table is embedded in a `decisionTable` element inside a `decision` element:
+
+```xml
+<definitions xmlns="https://www.omg.org/spec/DMN/20191111/MODEL/"
+             id="definitions" name="definitions"
+             namespace="http://camunda.org/schema/1.0/dmn">
+  <decision id="dish" name="Dish">
+    <decisionTable id="decisionTable">
+      <!-- inputs, outputs, and rules go here -->
+    </decisionTable>
+  </decision>
+</definitions>
+```
+
+The `id` attribute on `decision` is the *decision key* used when deploying to and querying the repository. The `name` attribute provides a human-readable label.
+
+## Inputs
+
+An input clause defines the value that each rule condition is tested against. You declare it with an `input` element containing an `inputExpression`:
+
+```xml
+<input id="input1" label="Season">
+  <inputExpression id="inputExpression1" typeRef="string">
+    <text>season</text>
+  </inputExpression>
+</input>
+```
+
+<ResponseField name="id" type="string" required>
+  Unique identifier for the input clause. Required by the engine for decision history.
+</ResponseField>
+
+<ResponseField name="label" type="string">
+  Short human-readable description of the input. Recommended but not required.
+</ResponseField>
+
+<ResponseField name="inputExpression.typeRef" type="string">
+  Expected type of the input value after evaluation. Supported types: `string`, `boolean`, `integer`, `long`, `double`, `date`.
+</ResponseField>
+
+<ResponseField name="inputExpression.text" type="expression">
+  The expression evaluated to produce the input value. Defaults to FEEL; override with `expressionLanguage`.
+</ResponseField>
+
+### Input Variable Name
+
+When the engine evaluates the input expression, it stores the result in a variable named `cellInput` by default. You can change this with the `camunda:inputVariable` extension attribute:
+
+```xml
+<input id="input1" label="Season" camunda:inputVariable="currentSeason">
+  <inputExpression id="inputExpression1" typeRef="string">
+    <text>season</text>
+  </inputExpression>
+</input>
+```
+
+The renamed variable can then be used directly inside input entry conditions, for example the FEEL expression `currentSeason != "Fall"`.
+
+### Input Expression Language
+
+Override the language for a single input expression with `expressionLanguage`:
+
+```xml
+<inputExpression id="inputExpression1" typeRef="string" expressionLanguage="groovy">
+  <text>season.toLowerCase()</text>
+</inputExpression>
+```
+
+## Outputs
+
+An output clause declares the named value that a matched rule contributes to the decision result:
+
+```xml
+<output id="output1" label="Dish" name="desiredDish" typeRef="string" />
+```
+
+<ResponseField name="id" type="string" required>
+  Unique identifier for the output clause.
+</ResponseField>
+
+<ResponseField name="label" type="string">
+  Short human-readable description of the output.
+</ResponseField>
+
+<ResponseField name="name" type="string">
+  The key used to retrieve this output value from `DmnDecisionResultEntries`. When a table has multiple outputs, all names must be unique.
+</ResponseField>
+
+<ResponseField name="typeRef" type="string">
+  Type that the output value is converted to after evaluation. Same supported types as inputs.
+</ResponseField>
+
+## Data Types
+
+The DMN engine checks and coerces input and output values to the declared `typeRef`. The following table lists the built-in types:
+
+| `typeRef`  | Transforms from                                              | Java type produced |
+|------------|--------------------------------------------------------------|--------------------|
+| `string`   | `java.lang.Object` (via `toString()`)                        | `StringValue`      |
+| `boolean`  | `java.lang.Boolean`, `java.lang.String`                      | `BooleanValue`     |
+| `integer`  | `java.lang.Number`, `java.lang.String`                       | `IntegerValue`     |
+| `long`     | `java.lang.Number`, `java.lang.String`                       | `LongValue`        |
+| `double`   | `java.lang.Number`, `java.lang.String`                       | `DoubleValue`      |
+| `date`     | `java.util.Date`, `java.lang.String` (`yyyy-MM-dd'T'HH:mm:ss`), `LocalDateTime`, `ZonedDateTime` | `DateValue` |
+
+When no `typeRef` is declared, the value is wrapped as an untyped value. If a value cannot be converted to the declared type, the engine throws an `IllegalArgumentException`.
+
+### Setting Types in XML
+
+**Input type:**
+
+```xml
+<input id="orderSum" label="Order sum">
+  <inputExpression typeRef="double">
+    <text>sum</text>
+  </inputExpression>
+</input>
+```
+
+**Output type:**
+
+```xml
+<output id="result" label="Check Result" name="result" typeRef="string" />
+```
+
+**Literal expression variable type:**
+
+```xml
+<decision>
+  <variable name="result" typeRef="string" />
+  <!-- literal expression -->
+</decision>
+```
+
+## Rules
+
+A rule links one set of input conditions (input entries) to one set of output values (output entries). It is represented by a `rule` element:
+
+```xml
+<rule id="rule1">
+  <!-- Input entry: FEEL unary test against the input expression value -->
+  <inputEntry>
+    <text>"Spring","Fall"</text>
+  </inputEntry>
+  <!-- Output entry: FEEL expression producing the output value -->
+  <outputEntry>
+    <text>"Stew"</text>
+  </outputEntry>
+</rule>
+```
+
+An empty input entry (`<text/>`) matches any value for that input column.
+
+## Hit Policies
+
+The hit policy controls how many rules can match and which matched rules appear in the result. Set it on `decisionTable` with the `hitPolicy` attribute. The default is `UNIQUE`.
+
+```xml
+<decisionTable id="decisionTable" hitPolicy="RULE ORDER">
+  <!-- ... -->
+</decisionTable>
+```
+
+<Tabs>
+  <Tab title="UNIQUE">
+    Only one rule may match. If more than one rule satisfies all input conditions, the hit policy is violated and the engine throws an exception.
+
+    **Use when:** Each combination of inputs maps to exactly one outcome (e.g., season → dish).
+  </Tab>
+  <Tab title="ANY">
+    Multiple rules may match, but all matched rules must produce identical outputs. The result contains the output of one of the matched rules.
+
+    **Use when:** Different rules can be true simultaneously but always agree on the output.
+  </Tab>
+  <Tab title="FIRST">
+    Multiple rules may match. The result contains only the output of the **first** matched rule (in table order).
+
+    **Use when:** Rules are ordered by priority and earlier rules take precedence.
+  </Tab>
+  <Tab title="RULE ORDER">
+    Multiple rules may match. The result contains the outputs of all matched rules in the **order they appear** in the table.
+
+    **Use when:** You need an ordered list of results, such as prioritised advertisements.
+  </Tab>
+  <Tab title="COLLECT">
+    Multiple rules may match. The result contains the outputs of all matched rules in **arbitrary order**.
+
+    Optionally specify an `aggregation` attribute to reduce all outputs to a single value:
+
+    ```xml
+    <decisionTable id="decisionTable" hitPolicy="COLLECT" aggregation="SUM">
+      <!-- ... -->
+    </decisionTable>
+    ```
+
+    | `aggregation` | XML value | Result                          |
+    |---------------|-----------|---------------------------------|
+    | Sum           | `SUM`     | Sum of all output values        |
+    | Minimum       | `MIN`     | Smallest output value           |
+    | Maximum       | `MAX`     | Largest output value            |
+    | Count         | `COUNT`   | Number of matched rules         |
+
+    <Note>
+    When using COLLECT with an aggregator, the decision table may only have **one output column**.
+    </Note>
+  </Tab>
+</Tabs>
+
+## FEEL Expressions
+
+FEEL (Friendly Enough Expression Language) is the default expression language for all expression types. Common FEEL patterns you use in input entries:
+
+| Pattern                  | Meaning                                      |
+|--------------------------|----------------------------------------------|
+| `"Spring"`               | Equals the string `Spring`                   |
+| `"Spring","Fall"`        | Equals `Spring` or `Fall`                    |
+| `[18..30]`               | Number in the closed range 18 to 30          |
+| `< 18`                   | Number less than 18                          |
+| `not("Spring")`          | Any value except `Spring`                    |
+| (empty)                  | Matches any value                            |
+
+Output entries are FEEL expressions that produce the output value, for example `"Stew"` or `score * 2`.
+
+<Tip>
+To revert to the legacy behaviour where JUEL was used for input expressions and output entries instead of FEEL, set the `dmnFeelEnableLegacyBehavior` property to `true` in the process engine configuration.
+</Tip>

@@ -1,0 +1,393 @@
+---
+title: "External Tasks: Decoupled Service Task Execution"
+sidebarTitle: "External Tasks"
+description: "Learn the External Task pattern: fetch and lock tasks, complete or fail them, report BPMN errors, and manage lock durations with the ExternalTaskService."
+---
+
+ASEE Flow supports two models for executing service tasks. **Internal service tasks** invoke delegation code that is deployed alongside the process application. **External tasks** work differently: the engine publishes a unit of work to a topic queue, and an independent worker polls for and processes that work. This is called the *external task pattern*.
+
+The external task pattern decouples workers from the engine. Workers do not need to run in the same JVM, on the same machine, or even in the same data center — they only need access to the engine's API over HTTP or Java.
+
+---
+
+## How the External Task Pattern Works
+
+<Steps>
+  <Step title="Engine creates an external task">
+    When execution reaches a service task configured with `camunda:type="external"`, the engine creates an external task instance and adds it to a topic-keyed list.
+  </Step>
+  <Step title="Worker fetches and locks the task">
+    An external worker polls the engine for tasks on topics it handles. The engine locks each returned task for the requesting worker for a specified duration. No other worker can fetch a locked task until the lock expires.
+  </Step>
+  <Step title="Worker completes (or fails) the task">
+    After processing, the worker signals the engine to continue process execution by calling `complete`, or reports a failure via `handleFailure` or `handleBpmnError`.
+  </Step>
+</Steps>
+
+The key benefits of this pattern include:
+
+- **Cross-system and cross-technology**: Workers can be written in any language that can call a REST API.
+- **Independent scaling**: Workers for high-load topics can be scaled out without touching the engine.
+- **Graceful degradation**: If a worker goes offline, its tasks stay in the queue and are processed when the worker resumes — no immediate process failure.
+- **Topic-based specialization**: Each worker subscribes only to the topics it knows how to handle.
+
+---
+
+## Declaring an External Task in BPMN
+
+Mark a service task as externally handled using `camunda:type="external"` and assign it a topic name with `camunda:topic`:
+
+```xml title="process.bpmn — external service task"
+<serviceTask id="validateAddressTask"
+             name="Validate Address"
+             camunda:type="external"
+             camunda:topic="AddressValidation" />
+```
+
+You can also use an expression for the topic name, resolving it at runtime from process variables:
+
+```xml title="process.bpmn — dynamic topic from expression"
+<bpmn:process id="Process_1" isExecutable="true" camunda:taskPriority="${order.priority}">
+  ...
+</bpmn:process>
+```
+
+Send tasks, business rule tasks, and throwing message events all support the external task pattern in the same way.
+
+### Error Event Definitions on External Tasks
+
+Add a `camunda:errorEventDefinition` extension element to define a BPMN error that fires based on a JUEL expression evaluated during `complete` or `handleFailure`. Access the `ExternalTaskEntity` object as `externalTask` inside the expression:
+
+```xml title="process.bpmn — error event definition on external task"
+<serviceTask id="validateAddressTask"
+             name="Validate Address"
+             camunda:type="external"
+             camunda:topic="AddressValidation">
+  <extensionElements>
+    <camunda:errorEventDefinition id="addressErrorDefinition"
+      errorRef="addressError"
+      expression="${externalTask.getErrorDetails().contains('address error found')}" />
+  </extensionElements>
+</serviceTask>
+```
+
+When the expression evaluates to `true`, the `complete` or `handleFailure` call is replaced by the defined BPMN error, which can be caught by an Error Boundary Event.
+
+---
+
+## Java API
+
+Access the `ExternalTaskService` from the process engine:
+
+```java title="ProcessEngine — obtain ExternalTaskService"
+ExternalTaskService externalTaskService = processEngine.getExternalTaskService();
+```
+
+### Fetching and Locking Tasks
+
+Use `ExternalTaskService#fetchAndLock` to poll for work. The method returns a fluent builder — specify topics and lock durations, then call `execute()`.
+
+```java title="ExternalTaskService — fetch, process, and complete or fail"
+List<LockedExternalTask> tasks = externalTaskService.fetchAndLock(10, "externalWorkerId")
+  .topic("AddressValidation",  60L * 1000L)   // lock for 60 seconds
+  .topic("ShipmentScheduling", 120L * 1000L)  // lock for 120 seconds
+  .execute();
+
+for (LockedExternalTask task : tasks) {
+  try {
+    String topic = task.getTopicName();
+
+    // ... perform work for this topic
+
+    if (success) {
+      externalTaskService.complete(task.getId(), variables);
+    } else {
+      externalTaskService.handleFailure(
+        task.getId(),
+        "externalWorkerId",
+        "Address could not be validated: Address database not reachable",  // errorMessage
+        null,                                                              // errorDetails
+        1,                                                                 // retries remaining
+        10L * 60L * 1000L);                                               // retry after 10 minutes
+    }
+  } catch (Exception e) {
+    // handle unexpected exception
+  }
+}
+```
+
+To fetch variables along with the task, chain `.variables(...)` on the topic subscription. Omit the call entirely to fetch all visible variables:
+
+```java title="ExternalTaskService — fetch with specific variables"
+List<LockedExternalTask> tasks = externalTaskService.fetchAndLock(10, "externalWorkerId")
+  .topic("AddressValidation", 60L * 1000L).variables("address")
+  .execute();
+
+for (LockedExternalTask task : tasks) {
+  String address = (String) task.getVariables().get("address");
+  // ... use the address variable
+}
+```
+
+To deserialize custom Java objects stored in variables, add `.enableCustomObjectDeserialization()`:
+
+```java title="ExternalTaskService — deserialize custom objects"
+List<LockedExternalTask> tasks = externalTaskService.fetchAndLock(10, "externalWorkerId")
+  .topic("AddressValidation", 60L * 1000L)
+  .variables("address")
+  .enableCustomObjectDeserialization()
+  .execute();
+
+for (LockedExternalTask task : tasks) {
+  MyAddressClass address = (MyAddressClass) task.getVariables().get("address");
+  // ...
+}
+```
+
+### Sorting Fetched Tasks
+
+<Tabs>
+  <Tab title="By Priority">
+    Pass `true` as the third argument to `fetchAndLock` to receive tasks ordered by priority descending:
+
+    ```java title="ExternalTaskService — fetch by priority"
+    List<LockedExternalTask> tasks = externalTaskService
+      .fetchAndLock(10, "externalWorkerId", true)
+      .topic("AddressValidation",  60L * 1000L)
+      .topic("ShipmentScheduling", 120L * 1000L)
+      .execute();
+    ```
+  </Tab>
+  <Tab title="By Create Time">
+    Use `orderByCreateTime().asc()` or `orderByCreateTime().desc()` to process tasks in FIFO or LIFO order:
+
+    ```java title="ExternalTaskService — fetch by create time descending"
+    List<LockedExternalTask> tasks = externalTaskService.fetchAndLock()
+      .workerId("worker")
+      .maxTasks(10)
+      .orderByCreateTime().desc()
+      .subscribe()
+        .topic("AddressValidation",  60L * 1000L)
+        .topic("ShipmentScheduling", 120L * 1000L)
+      .execute();
+    ```
+
+    <Note>
+    External tasks created by older engine versions may not have a `createTime` value. Sorting behavior for those tasks depends on how your database handles `NULL` ordering.
+    </Note>
+  </Tab>
+  <Tab title="Multi-Level Sorting">
+    Combine priority and create time for fine-grained ordering. Priority always takes precedence; create time acts as a tiebreaker:
+
+    ```java title="ExternalTaskService — multi-level sort"
+    externalTaskService.fetchAndLock()
+      .maxTasks(10)
+      .workerId("worker")
+      .usePriority(true)
+      .orderByCreateTime().desc();
+    ```
+
+    Given these tasks:
+    ```
+    ExternalTask1 [priority=0, createTime=1]
+    ExternalTask2 [priority=2, createTime=2]
+    ExternalTask3 [priority=0, createTime=3]
+    ExternalTask4 [priority=3, createTime=4]
+    ```
+    The fetch returns them in this order:
+    ```
+    ExternalTask4 [priority=3, createTime=4]
+    ExternalTask2 [priority=2, createTime=2]
+    ExternalTask3 [priority=0, createTime=3]
+    ExternalTask1 [priority=0, createTime=1]
+    ```
+  </Tab>
+</Tabs>
+
+### Completing Tasks
+
+Call `ExternalTaskService#complete` when the worker has finished processing. Only the worker that locked the task can complete it — attempting to complete a task locked by another worker raises an exception.
+
+### Extending a Lock
+
+If processing takes longer than the original lock duration, extend it before it expires:
+
+```java title="ExternalTaskService — extend a lock"
+externalTaskService.extendLock(task.getId(), "externalWorkerId", 30L * 1000L);
+```
+
+Only the owning worker can extend the lock.
+
+### Reporting a Failure
+
+When a worker cannot complete a task successfully, report the failure so the engine can retry later:
+
+```java title="ExternalTaskService — handle failure with retry"
+externalTaskService.handleFailure(
+  task.getId(),
+  "externalWorkerId",
+  "Address could not be validated: Address database not reachable",  // errorMessage (max 666 chars)
+  "Super long error details",                                        // errorDetails (unlimited)
+  1,                                                                 // retries remaining
+  10L * 60L * 1000L);                                               // retry after 10 minutes
+
+// Retrieve full error details separately
+externalTaskService.getExternalTaskErrorDetails(task.getId());
+```
+
+When `retries` reaches `0`, the task can no longer be fetched and an incident is created. The engine does not decrement retries automatically — implement a decrement strategy by passing `task.getRetries() - 1` as the retries value.
+
+### Reporting a BPMN Error
+
+Signal a business-level error to the engine using `ExternalTaskService#handleBpmnError`. The engine propagates the error to the nearest matching Error Boundary Event:
+
+```java title="ExternalTaskService — handle BPMN error"
+externalTaskService.handleBpmnError(
+  task.getId(),
+  "externalWorkerId",
+  "bpmn-error",                        // errorCode — must match boundary event
+  "Thrown BPMN Error during...",       // errorMessage (optional)
+  variables);                          // additional variables (optional)
+```
+
+If no boundary event matches the error code, the activity instance ends without further handling.
+
+### Management Operations
+
+| Method | Description |
+|--------|-------------|
+| `unlock(taskId)` | Clears the current lock so any worker can fetch the task again. |
+| `setRetries(taskId, retries)` | Manually resets retries (useful when retries reach 0 and an incident must be resolved). |
+| `setPriority(taskId, priority)` | Adjusts task priority at runtime. |
+| `setRetriesSync(taskIds, retries)` | Sets retries for multiple tasks synchronously. |
+| `setRetriesAsync(taskIds, retries)` | Sets retries for multiple tasks asynchronously via a batch operation. |
+
+---
+
+## External Task Client (Java)
+
+The ASEE Flow External Task Client provides a higher-level abstraction over the `fetchAndLock` polling loop.
+
+### Bootstrapping the Client
+
+```java title="ExternalTaskClient — bootstrap with HTTP base URL"
+ExternalTaskClient client = ExternalTaskClient.create()
+  .baseUrl("http://localhost:8080/engine-rest")
+  .build();
+```
+
+To customize the underlying HTTP connection (for example, setting a response timeout):
+
+```java title="ExternalTaskClient — customize HTTP client"
+ExternalTaskClient.create()
+  .baseUrl("localhost")
+  .customizeHttpClient((HttpClientBuilder httpClientBuilder) ->
+    httpClientBuilder.setDefaultRequestConfig(RequestConfig.custom()
+      .setResponseTimeout(Timeout.ofSeconds(30))
+      .build()))
+  .build();
+```
+
+### Subscribing to a Topic
+
+```xml title="process.bpmn — external task with topic"
+<serviceTask id="checkCreditScoreTask"
+             name="Check credit score"
+             camunda:type="external"
+             camunda:topic="creditScoreChecker" />
+```
+
+Register a handler for the topic on the client side:
+
+```java title="ExternalTaskClient — subscribe to a topic"
+client.subscribe("creditScoreChecker")
+  .lockDuration(1000)
+  .handler((externalTask, externalTaskService) -> {
+    // ... your handler logic
+
+    externalTaskService.complete(externalTask);
+  })
+  .open();
+```
+
+### Working with Typed Variables in the Client
+
+```java title="ExternalTaskClient — typed JSON, XML, and object variables"
+// obtained via subscription
+ExternalTaskService externalTaskService = ...;
+ExternalTask externalTask = ...;
+
+VariableMap variables = Variables.createVariables();
+
+JsonValue jsonCustomer = externalTask.getVariableTyped("customer");
+// deserialize jsonCustomer.getValue() to customer object and modify
+variables.put("customer", ClientValues.jsonValue(customerJsonString));
+
+XmlValue xmlContract = externalTask.getVariableTyped("contract");
+// deserialize xmlContract.getValue() to contract object and modify
+variables.put("contract", ClientValues.xmlValue(contractXmlString));
+
+TypedValue typedInvoice = externalTask.getVariableTyped("invoice");
+Invoice invoice = (Invoice) typedInvoice.getValue();
+// modify invoice object
+variables.put("invoice", ClientValues.objectValue(invoice)
+    .serializationDataFormat("application/xml").create());
+
+externalTaskService.complete(externalTask, variables);
+```
+
+---
+
+## Task Priorities
+
+Set a default priority for all external tasks within a process using `camunda:taskPriority` on the `<process>` element, or override it per service task:
+
+```xml title="process.bpmn — process-level task priority"
+<bpmn:process id="Process_1" isExecutable="true" camunda:taskPriority="8">
+  ...
+</bpmn:process>
+```
+
+```xml title="process.bpmn — service task-level task priority"
+<serviceTask id="externalTaskWithPrio"
+             camunda:type="external"
+             camunda:topic="externalTaskTopic"
+             camunda:taskPriority="8" />
+```
+
+Use an expression to assign priorities dynamically from process variables:
+
+```xml title="process.bpmn — dynamic priority expression"
+<serviceTask id="externalTaskWithPrio"
+             camunda:type="external"
+             camunda:topic="externalTaskTopic"
+             camunda:taskPriority="${order.priority}" />
+```
+
+---
+
+## Long Polling
+
+Long polling reduces the number of HTTP round-trips when no tasks are immediately available. The engine holds the request open until a task appears or a configurable timeout elapses, then responds with results.
+
+Enable unique worker IDs for long-polling requests by setting the `fetch-and-lock-unique-worker-request` context parameter in `engine-rest/WEB-INF/web.xml`:
+
+```xml title="web.xml — enable unique worker request"
+<context-param>
+  <param-name>fetch-and-lock-unique-worker-request</param-name>
+  <param-value>true</param-value>
+</context-param>
+```
+
+Adjust the blocking queue capacity (default 200) to handle more concurrent workers:
+
+```xml title="web.xml — increase queue capacity"
+<context-param>
+  <param-name>fetch-and-lock-queue-capacity</param-name>
+  <param-value>250</param-value>
+</context-param>
+```
+
+<Tip>
+For long-running tasks (over 30 seconds), fetch tasks one at a time (`maxTasks=1`) and tune your long polling interval to match your expected processing time. The Java client supports exponential backoff starting at 500 ms with factor 2, capped at 60 seconds.
+</Tip>

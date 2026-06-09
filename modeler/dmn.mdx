@@ -1,0 +1,146 @@
+---
+title: "Create DMN 1.3 Decision Tables with ASEE Flow Modeler"
+sidebarTitle: "DMN Modeling"
+description: "Build DMN 1.3 decision tables and DRDs in ASEE Flow Modeler: define inputs, outputs, hit policies, and FEEL expressions for executable decisions."
+---
+
+ASEE Flow Modeler includes a full DMN 1.3 editor for building executable decision models. You can create decision requirement diagrams (DRDs) that show how decisions relate to each other, and drill into individual decisions to edit their decision tables or literal expressions. The resulting `.dmn` file can be deployed directly to the ASEE Flow engine.
+
+---
+
+## Creating a New DMN File
+
+<Steps>
+  <Step title="Open a new DMN diagram">
+    In ASEE Flow Modeler, click **Create new file** and select **DMN Diagram**. A blank Decision Requirements Diagram (DRD) canvas appears with a single decision node.
+  </Step>
+  <Step title="Name your decision">
+    Click the decision node to select it, then open the **Properties Panel** on the right. Set the **Name** (human-readable) and the **ID** (the decision definition key used by the engine, e.g., `dish-decision`).
+  </Step>
+  <Step title="Open the decision table editor">
+    Double-click the decision node to switch from the DRD view into the decision table editor for that decision.
+  </Step>
+</Steps>
+
+---
+
+## Decision Requirement Diagrams (DRDs)
+
+A DRD is the top-level view of a `.dmn` file. It shows all decisions, input data sources, and knowledge sources as boxes connected by information requirement arrows.
+
+### Adding Elements to a DRD
+
+Right-click anywhere on the DRD canvas to open the context menu and insert a new element. You can also click an existing decision node and use the context pad to append connected decisions. The available DRD element types are:
+
+| Element | Description |
+|---|---|
+| **Decision** | A decision node that contains a decision table or literal expression. |
+| **Input Data** | An external data source that feeds into a decision as input. |
+| **Knowledge Source** | Documentation of the business knowledge used by a decision. |
+
+### Navigating Between the DRD and Decision Tables
+
+Click the **overview toggle** button (bottom-left of the editor) to switch between the full DRD and an individual decision table. You can also double-click any decision node in the DRD to open its table, and use the breadcrumb at the top to navigate back to the DRD.
+
+---
+
+## Editing Decision Tables
+
+The decision table editor displays a spreadsheet-like grid. Each row is a rule. Each column is an input or output.
+
+### Inputs
+
+Add input columns to define the conditions a rule must match. For each input column:
+
+- **Label** — a human-readable column header (e.g., "Season", "Guest Count").
+- **Expression** — the FEEL expression that retrieves the value being tested (e.g., `season`, `guestCount`). This is the variable name or expression whose value is compared against the rule entries.
+- **Type** — restricts the allowed value type to `string`, `integer`, `long`, `double`, `boolean`, or `date`.
+
+### Outputs
+
+Add output columns to define what the decision returns when a rule matches. For each output column:
+
+- **Label** — a human-readable header (e.g., "Dish").
+- **Name** — the variable name that the output value is assigned to in the decision result.
+- **Type** — optional type constraint for the output value.
+
+### Rules
+
+Each row in the table is a rule. A rule consists of one input entry per input column and one output entry per output column:
+
+- **Input entry** — a FEEL unary test that is evaluated against the input expression. Entries can be a literal value (`"Spring"`), a range (`[18..65]`), a list (`"Spring","Summer"`), an expression, or `-` (dash) for "any value".
+- **Output entry** — the value to return if all input entries in the row match. This can be a literal value or a FEEL expression.
+- **Annotation** — an optional free-text description of the rule's intent.
+
+<Tip>
+  Click a cell and start typing to enter a value. Use **Tab** to move between cells. Right-click a row number to insert, copy, or delete rules.
+</Tip>
+
+---
+
+## Hit Policies
+
+The hit policy determines how the engine handles multiple matching rules. Set it by clicking the hit policy indicator in the top-left corner of the decision table.
+
+| Hit Policy | Code | Description |
+|---|---|---|
+| **Unique** | `U` | Exactly one rule may match. Returns a single result. (Default) |
+| **First** | `F` | Rules are evaluated in order; the first match wins. |
+| **Any** | `A` | Multiple rules may match, but all must return the same output. Returns that single output. |
+| **Rule Order** | `R` | Multiple rules may match. Returns all matching outputs in rule order. |
+| **Collect** | `C` | Multiple rules may match. Returns all matching outputs. Can apply an aggregation: `+` (sum), `<` (min), `>` (max), `#` (count). |
+| **Output Order** | `O` | Returns all matching outputs sorted by their output priority. |
+
+---
+
+## FEEL Expressions
+
+Input and output cells use FEEL (Friendly Enough Expression Language) for expressing conditions and computed values.
+
+### Common FEEL Expressions
+
+| Use case | Example |
+|---|---|
+| Exact string match | `"Spring"` |
+| Numeric comparison | `>= 18` |
+| Numeric range (inclusive) | `[18..65]` |
+| Numeric range (exclusive) | `(18..65)` |
+| List of allowed values | `"Spring","Summer"` |
+| Any value (wildcard) | `-` |
+| Boolean | `true` |
+| Date literal | `date("2024-01-01")` |
+| Expression | `guestCount * 2` |
+
+### Type Definitions
+
+You can restrict the allowed values for an input or output column by setting a **Type**. The Modeler validates entries against this type and highlights invalid cells. Supported types are `string`, `integer`, `long`, `double`, `boolean`, and `date`.
+
+---
+
+## Literal Expressions
+
+Instead of a decision table, a decision node can contain a **Literal Expression** — a single FEEL expression that directly computes the decision output. To switch a decision to literal expression mode:
+
+1. Right-click the decision node in the DRD.
+2. Select **Edit** to open the decision editor.
+3. Click the table icon in the top-left and switch to **Literal Expression**.
+
+Enter a FEEL expression in the text area and specify the output variable name and type in the properties panel.
+
+---
+
+## Deploying a DMN File
+
+<Steps>
+  <Step title="Click Deploy">
+    Click the rocket-ship **Deploy current diagram** button in the toolbar.
+  </Step>
+  <Step title="Enter the engine URL">
+    Provide the ASEE Flow REST endpoint (e.g., `http://localhost:8080/engine-rest`) and optional credentials.
+  </Step>
+  <Step title="Confirm">
+    Click **Deploy**. The decision definition appears in Cockpit's DMN section immediately after a successful deployment.
+  </Step>
+</Steps>
+
+You can invoke the deployed decision from a BPMN process using a **Business Rule Task** with the DMN implementation and the decision's `ID` as the **Decision Ref**.

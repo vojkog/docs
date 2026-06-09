@@ -1,0 +1,228 @@
+---
+title: "Cockpit: Monitor ASEE Flow Processes and Instances"
+sidebarTitle: "Cockpit"
+description: "Monitor running and ended process instances, inspect variables, diagnose failed jobs, and drill into process definitions and instances in Cockpit."
+---
+
+Cockpit is the ASEE Flow web application for monitoring and operations. It gives you access to all deployed BPMN processes and DMN decisions, lets you search through running and completed instances, and allows you to act on those instances — all from a single browser-based interface. Open Cockpit at [http://localhost:8080/camunda/app/cockpit](http://localhost:8080/camunda/app/cockpit).
+
+<Note>
+  To unlock the full feature set of Cockpit, set the **History Level** to `FULL` in your process engine configuration. Many views rely on historical data that is only persisted at this level.
+</Note>
+
+---
+
+## Dashboard
+
+The Cockpit dashboard is your entry point for process monitoring. At the top, a metrics panel displays pie charts showing the current number of running process instances, open incidents, and open human tasks. Click any number or chart segment to navigate to the corresponding filtered search.
+
+On the right-hand side you see a summary of deployed process definitions, decision definitions, case definitions, and the total number of deployments. Additional plugins can be added to the dashboard to extend its functionality.
+
+<CardGroup cols={2}>
+  <Card title="Deployed Processes" icon="circle-nodes">
+    The processes dashboard lists every deployed process definition. Green and red status dots indicate running instances and failed jobs respectively — a red dot means at least one instance (or sub-process instance) has an unresolved incident.
+  </Card>
+  <Card title="Process Instance Search" icon="magnifying-glass">
+    Search for process instances or incidents using flexible filter criteria including variables (String, Number, Boolean), business keys, start dates, and activity IDs. Combine multiple criteria to narrow results.
+  </Card>
+</CardGroup>
+
+### Searching for Deployed Processes
+
+In the processes dashboard, use the search box above the table to filter by process name or key. Both fields support the `like` operator, matching any process where the entered value is a substring of the property. You can copy a link to your search query or save it to local browser storage for later reuse.
+
+Switch to the **Preview** tab to see the rendered BPMN diagram of each deployed process along with its running instance count and status dots.
+
+### Searching for Process Instances
+
+Use the search bar at the top of the dashboard to find process instances and incidents. Select a parameter from the dropdown and enter a value. Supported operators include `=`, `like`, and others depending on the property. You can also search by variable name and value — wrap string values that look numeric or boolean in single quotes (e.g., `'93288'`).
+
+<Tip>
+  Use the **Batch Operation** button to perform bulk operations on all process instances matching your search criteria.
+</Tip>
+
+#### `IN` and `NOT IN` Operators
+
+The `IN` operator lets you supply a comma-separated list of values for a single criterion — useful for filtering by multiple process instance IDs, business keys, or variable values simultaneously. The `NOT IN` operator excludes results matching any of the listed values and supports **Process instance ID** and **Process definition key** criteria.
+
+### CSV Export for Process Instances
+
+You can export process instances and their variable values as a CSV file. Configure your search criteria and add or remove columns to control what is exported, then optionally select specific instances using the checkboxes. Click the download button, choose whether to export your selection, the current page, or all pages, and optionally specify process variable names to include. When the export is ready, click **Download as CSV**.
+
+<Note>
+  Exporting all pages is more resource-intensive than exporting a selection or a single page. You can limit the maximum number of exportable instances using the Query Maximum Results Limit engine configuration.
+</Note>
+
+Exported variable types are limited to `boolean`, `string`, `date`, `double`, `integer`, `long`, and `short`. Null values appear as `<<NULL>>`, unsupported types as `<<UNSUPPORTED TYPE>>`, and absent variables as empty cells.
+
+---
+
+## Process Definition View
+
+The process definition view gives you an aggregated overview of a single process definition and all its running instances.
+
+On the left side you can see all deployed versions of the process and how many instances are currently running for each version. The rendered BPMN diagram shows incident counter badges directly on the affected flow nodes, making it easy to locate failed activities without further navigation. Use your mouse wheel (with the **CTRL** key) to zoom, and click-drag to pan.
+
+<CardGroup cols={3}>
+  <Card title="Process Instances Tab" icon="list">
+    Lists all running instances in a table with start time, business key, and state. Click an instance ID to open the process instance view.
+  </Card>
+  <Card title="Called Process Definitions Tab" icon="arrow-right-arrow-left">
+    Shows which child processes this definition calls via Call Activities, with navigation links and running-instance context.
+  </Card>
+  <Card title="Job Definitions Tab" icon="gear">
+    Displays all job definitions linked to this process definition, including their type, configuration, and suspension state.
+  </Card>
+</CardGroup>
+
+### Filtering Instances
+
+Use the filter bar at the bottom of the **Process Instances** tab to narrow down instances by variables, business key, activity ID, or date. Filter expressions for variables follow the syntax `variableName OPERATOR value`, where `OPERATOR` is one of `=`, `!=`, `>`, `>=`, `<`, `<=`, `like`. Use `%` as a wildcard with `like`. Enclose string and date values in double quotes. You can save and share filter queries in the same way as on the dashboard.
+
+### Setting Job Priority
+
+To override the job priority defined in the BPMN XML, click the gear icon in the **Job Definitions** tab. You can set an absolute priority or clear the override to revert to the XML-defined value. You can also optionally include existing jobs in the priority change. Use the gear button next to the diagram to set priority for all jobs in the definition at once.
+
+### Call Activity Navigation
+
+Hover over a Call Activity in the diagram to reveal a navigation link to the called process definition. The **Called Process Definitions** tab distinguishes three states:
+
+- **Referenced** — the called definition is resolvable without runtime data.
+- **Running and referenced** — resolvable statically and currently being called by a running instance.
+- **Running** — resolvable only at runtime for a specific process instance.
+
+---
+
+## Process Instance View
+
+Open the process instance view by clicking a process instance ID in the process definition view. This view lets you drill into the full state of a single instance: its active flow nodes, variables, incidents, user tasks, jobs, and external tasks.
+
+The rendered BPMN diagram and the **activity instance tree** on the left are synchronized — selecting a node in either highlights the corresponding element in the other and filters the variable table to show only the variables in scope for that activity.
+
+### Activity Instance Tree
+
+The activity instance tree shows a node for each currently active activity in the instance. Select any node to highlight it in the diagram and display its variables in the detailed information panel.
+
+### Detailed Information Panel
+
+The panel beneath the diagram provides tabbed views of:
+
+- **Variables** — all process variables in scope for the selected activity. You can filter variables by name, activity instance ID, and value type.
+- **Incidents** — a list of unresolved incidents with stack trace access. Use the retry button to increment retries for a failed job.
+- **Called Process Instances** — instances started by Call Activities.
+- **User Tasks** — manage assignees and candidate groups directly from here.
+- **Jobs** — view active jobs, edit due dates, and suspend or activate individual jobs.
+- **External Tasks** — view topic, worker, lock expiration, retries, and priority for each external task.
+
+### Managing Variables
+
+<Steps>
+  <Step title="Add a variable">
+    Click the **+** button on the right side of the variables panel. Choose the data type and enter a name and value. If a variable with the same name already exists, it will be overwritten.
+  </Step>
+  <Step title="Edit a variable">
+    Click the pencil icon next to any variable to change its value or type. Date format and integer value validation are performed client-side. Entering `NULL` converts the variable to a string type.
+  </Step>
+</Steps>
+
+### Cancelling a Process Instance
+
+Click the **×** (remove) button in the top-right area of the process instance view. In the dialog you can choose to skip custom listeners and I/O mappings before confirming. The runtime data of the cancelled instance is deleted immediately.
+
+---
+
+## Failed Jobs
+
+Unresolved incidents show up in Cockpit as **failed jobs**. Red status dots in the process definition view indicate processes with at least one incident. Click a red dot to see the full list of incidents for that definition. The **Incidents** tab in the detailed information panel lists each failed activity with its incident message and a link to the stack trace.
+
+### Retrying a Failed Job
+
+On the process instance view, click the **retry** (repeat) button to open the retry dialog. You can:
+
+1. Choose to keep the original due date or set a new absolute date and time.
+2. Select which failed jobs to retry.
+
+After clicking **Retry**, the engine re-triggers the selected jobs and increments their retry counters so the Job Executor can pick them up.
+
+<Note>
+  You can also retry jobs asynchronously in bulk via the Batch Operation **"Set retries of Jobs belonging to process instances"**.
+</Note>
+
+### Bulk Retry
+
+From the **Job Definitions** tab in the process definition view, click the bulk retry button to synchronously increment the retry count for all failed jobs associated with that process definition.
+
+---
+
+## Extending Cockpit with Plugins
+
+Cockpit's plugin system lets you add functionality at well-defined extension points without modifying the core application.
+
+A Cockpit plugin is a Maven JAR project included as a library dependency. It can provide:
+
+- **Server-side extensions** — custom MyBatis SQL queries and JAX-RS resources that expose new data via the Cockpit API.
+- **Client-side extensions** — JavaScript frontend modules that render custom views at plugin points.
+
+### Plugin Structure
+
+Each plugin exports a frontend module from a file named `plugin.js` in the `app/` directory of the plugin's static resource path. A minimal plugin looks like:
+
+```javascript
+export default {
+  id: "customPlugin",
+  pluginPoint: "cockpit.dashboard",
+  priority: 5,
+  render: container => {
+    container.innerHTML = "Hello World!";
+  }
+};
+```
+
+The key attributes are:
+
+| Attribute | Description |
+|---|---|
+| `id` | Unique identifier for the plugin. Used for exclusion. |
+| `pluginPoint` | Where the plugin is rendered (see plugin points below). |
+| `priority` | Rendering order among plugins at the same point. Negative values hide entries in dropdowns. |
+| `render` | Function that receives a DOM node (or BPMN.io viewer) and additional data including API endpoints and CSRF token. |
+| `unmount` | Optional cleanup function called when the plugin is removed. |
+
+### Available Plugin Points
+
+<CardGroup cols={2}>
+  <Card title="cockpit.dashboard" icon="gauge">
+    Adds custom content to the bottom of the Cockpit dashboard.
+  </Card>
+  <Card title="cockpit.processes.dashboard" icon="circle-nodes">
+    Extends the processes dashboard section.
+  </Card>
+  <Card title="cockpit.processDefinition.runtime.tab" icon="folder-open">
+    Adds a custom tab to the process definition view.
+  </Card>
+  <Card title="cockpit.processInstance.runtime.tab" icon="file">
+    Adds a custom tab to the process instance view.
+  </Card>
+  <Card title="cockpit.processDefinition.diagram.plugin" icon="diagram-project">
+    Adds overlays to the process definition diagram (receives the BPMN.io viewer, not a DOM node).
+  </Card>
+  <Card title="cockpit.processInstance.diagram.plugin" icon="diagram-project">
+    Adds overlays to the process instance diagram.
+  </Card>
+</CardGroup>
+
+Additional plugin points exist for job definitions, decision definitions, decision instances, case definitions, case instances, repository resources, the navigation menu, the login form, reports, and batch operations.
+
+### Excluding Plugins
+
+You can disable specific plugins or plugin features by adding a `cam-exclude-plugins` attribute to the HTML `base` tag:
+
+```html
+<!-- Exclude an entire plugin point -->
+<base href="/" cam-exclude-plugins="cockpit.processInstance.runtime.action" />
+
+<!-- Exclude specific features within a plugin point -->
+<base href="/"
+      cam-exclude-plugins="cockpit.processInstance.runtime.action:cancel-process-instance-action,
+                           cockpit.processInstance.runtime.action:job-retry-action" />
+```

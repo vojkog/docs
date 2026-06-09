@@ -1,0 +1,111 @@
+---
+title: "Build and Link Task Forms with the ASEE Flow Modeler"
+sidebarTitle: "Forms"
+description: "Create forms in the ASEE Flow Modeler drag-and-drop editor, link them to BPMN user tasks, and render them in Tasklist for human task completion."
+---
+
+ASEE Flow Modeler includes a visual form editor for building task forms. You design forms by dragging form components onto a canvas, configure their labels and bindings, and save the result as a `.form` file. You then link the form to a BPMN User Task so that Tasklist can display and submit it when a user works on the task.
+
+---
+
+## Creating a New Form
+
+<Steps>
+  <Step title="Open a new form file">
+    In ASEE Flow Modeler, click **Create new file** and select **Form**. A blank form canvas appears with a drag-and-drop component palette on the left.
+  </Step>
+  <Step title="Add form components">
+    Drag components from the left palette onto the canvas. Available component types include text fields, number inputs, date pickers, checkboxes, radio groups, select dropdowns, tag lists, text areas, and display text.
+  </Step>
+  <Step title="Configure each component">
+    Click a component to select it, then edit its properties in the panel on the right. At minimum, set the **Key** (the process variable name the component reads from and writes to) and the **Label** (the field's visible heading).
+  </Step>
+  <Step title="Arrange the layout">
+    Drag components to reorder them vertically. Some components support column spans to create multi-column layouts.
+  </Step>
+  <Step title="Save the form">
+    Press **Ctrl+S** (or **Cmd+S**) to save the form as a `.form` file.
+  </Step>
+</Steps>
+
+---
+
+## Configuring Form Components
+
+Each form component has a set of properties accessible in the right-hand panel when the component is selected.
+
+### Common Properties
+
+| Property | Description |
+|---|---|
+| **Key** | The process variable name. The component reads its initial value from this variable and writes back to it on form submission. |
+| **Label** | The visible field heading rendered above the input control. |
+| **Validation** | Constraints such as Required, Minimum length, Maximum length, Minimum value, or Maximum value. |
+| **Disabled** | When enabled, renders the field as read-only. Accepts a static boolean or a FEEL expression. |
+| **Hide if** | A FEEL expression that hides the component when it evaluates to `true`. Use this for conditional visibility. |
+
+### Component-Specific Properties
+
+- **Text field / Text area** — optionally set a placeholder and a default value expression.
+- **Number** — set decimal digit precision, minimum, and maximum constraints.
+- **Date** — specify the date format; the value is stored as an ISO 8601 date string in the process variable.
+- **Select / Radio** — provide a static list of `{ label, value }` options or bind to a process variable that holds a dynamic list.
+- **Checkbox** — maps to a `boolean` process variable (`true` when checked, `false` when unchecked).
+
+---
+
+## Linking a Form to a User Task
+
+Once you have saved a `.form` file, link it to a User Task in your BPMN diagram so that Tasklist knows which form to display.
+
+<Steps>
+  <Step title="Open your BPMN diagram">
+    Switch to the BPMN file that contains the User Task you want to link.
+  </Step>
+  <Step title="Select the User Task">
+    Click the User Task element to select it.
+  </Step>
+  <Step title="Open the Forms section in the properties panel">
+    In the right-hand properties panel, scroll to the **Forms** section.
+  </Step>
+  <Step title="Choose the form type">
+    Select **Camunda Forms** as the form type.
+  </Step>
+  <Step title="Enter the form reference">
+    Enter the **Form ID** — this is the `id` property defined at the root of your `.form` file. The engine uses this ID to look up the correct form at runtime.
+  </Step>
+</Steps>
+
+<Tip>
+  You can also use an **Embedded** form by providing a form key in the format `embedded:app:forms/myForm.html`, or a **Generated** form by configuring form fields directly on the task (without a separate `.form` file). Camunda Forms (the visual editor format) is the recommended approach for new forms.
+</Tip>
+
+---
+
+## Deploying Forms
+
+Forms must be deployed to the engine together with the BPMN diagram that references them. ASEE Flow Modeler handles this automatically when you deploy:
+
+<Steps>
+  <Step title="Click Deploy">
+    With the BPMN file open, click the **Deploy current diagram** button in the toolbar.
+  </Step>
+  <Step title="Include linked resources">
+    The Modeler detects the linked `.form` file and includes it in the deployment package automatically.
+  </Step>
+  <Step title="Verify in Tasklist">
+    Open [http://localhost:8080/camunda/app/tasklist](http://localhost:8080/camunda/app/tasklist), start a process instance that reaches the User Task, and claim the task. The form you built should appear in the **Form** tab of the task view.
+  </Step>
+</Steps>
+
+---
+
+## How Forms Work at Runtime
+
+When a user opens a task in Tasklist, the engine retrieves the form definition identified by the form ID stored in the process. Tasklist renders the form components, pre-populates each field from the corresponding process variable (using the component's **Key**), and presents the form for the user to complete.
+
+When the user submits the form, Tasklist writes each component's current value back to its process variable, marks the user task as complete, and advances the process to the next step.
+
+<Note>
+  Process variables written by the form are available to subsequent flow nodes in the same process instance. Name your component keys deliberately — they become the variable names visible in Cockpit's variable inspection panel.
+</Note>

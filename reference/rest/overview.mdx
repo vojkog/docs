@@ -1,0 +1,209 @@
+---
+title: "ASEE Flow REST API: Overview and Authentication Guide"
+sidebarTitle: "REST API"
+description: "Introduction to the ASEE Flow REST API: base URL, content types, HTTP Basic Authentication setup, variable JSON format, and error response structure."
+---
+
+The ASEE Flow REST API exposes the full process engine through HTTP so that any technology stack can interact with running instances, tasks, decisions, and deployments. Every endpoint returns and accepts `application/json`. The API is part of the ASEE Flow public API, so it maintains backwards compatibility across minor version updates.
+
+## Base URL
+
+By default, the REST API is served at:
+
+```
+/engine-rest
+```
+
+To target a non-default engine, prepend `/engine/{name}` to any path:
+
+```
+/engine/{name}/process-instance
+/engine/{name}/task
+```
+
+The only endpoint that does **not** require authentication and does not need an engine prefix is `GET /engine`, which lists all available engines.
+
+## Content Types
+
+All requests and responses use:
+
+```
+Content-Type: application/json
+Accept: application/json
+```
+
+## Authentication
+
+HTTP Basic Authentication is available but **disabled by default**. Activate it by registering the `ProcessEngineAuthenticationFilter` in your `web.xml`:
+
+```xml
+<filter>
+  <filter-name>camunda-auth</filter-name>
+  <filter-class>
+    org.camunda.bpm.engine.rest.security.auth.ProcessEngineAuthenticationFilter
+  </filter-class>
+  <async-supported>true</async-supported>
+  <init-param>
+    <param-name>authentication-provider</param-name>
+    <param-value>
+      org.camunda.bpm.engine.rest.security.auth.impl.HttpBasicAuthenticationProvider
+    </param-value>
+  </init-param>
+</filter>
+<filter-mapping>
+  <filter-name>camunda-auth</filter-name>
+  <url-pattern>/*</url-pattern>
+</filter-mapping>
+```
+
+<Note>
+HTTP Basic Authentication does not encrypt credentials. Always protect the API with an SSL/TLS connection in production.
+</Note>
+
+Once enabled, every request that targets a specific engine is authenticated against that engine's identity service. You can implement `org.camunda.bpm.engine.rest.security.auth.AuthenticationProvider` to plug in a different authentication mechanism.
+
+## Variable Representation
+
+Process variables are serialised as JSON objects with three fields:
+
+```json
+{
+  "type": "String",
+  "value": "Some value",
+  "valueInfo": {}
+}
+```
+
+<ResponseField name="type" type="string" required>
+  The variable type. Type names start with a capital letter: `String`, `Integer`, `Long`, `Double`, `Boolean`, `Date`, `Object`, `Json`, `Xml`, `Bytes`, `Null`.
+</ResponseField>
+
+<ResponseField name="value" type="any" required>
+  The variable value. For `Object` type variables this is typically the serialised text representation.
+</ResponseField>
+
+<ResponseField name="valueInfo" type="object">
+  Additional type metadata. For `Object` variables this includes `objectTypeName` and `serializationDataFormat`.
+</ResponseField>
+
+### Object Variable — JSON Serialisation
+
+```json
+{
+  "variables": {
+    "order": {
+      "value": "{\"id\": 42, \"product\": \"widget\"}",
+      "type": "Object",
+      "valueInfo": {
+        "objectTypeName": "com.example.Order",
+        "serializationDataFormat": "application/json"
+      }
+    }
+  }
+}
+```
+
+### Object Variable — XML Serialisation
+
+```json
+{
+  "variables": {
+    "order": {
+      "value": "<order><id>42</id></order>",
+      "type": "Object",
+      "valueInfo": {
+        "objectTypeName": "com.example.Order",
+        "serializationDataFormat": "application/xml"
+      }
+    }
+  }
+}
+```
+
+<Tip>
+To retrieve the serialised form of an Object variable without deserialising it on the server, append `?deserializeValues=false` to the GET variable request.
+</Tip>
+
+## Error Responses
+
+All errors return a JSON body:
+
+```json
+{
+  "type": "SomeExceptionClass",
+  "message": "A detailed description of what went wrong.",
+  "code": 10000
+}
+```
+
+<ResponseField name="type" type="string">
+  The Java exception class name, e.g., `InvalidRequestException`, `AuthorizationException`.
+</ResponseField>
+
+<ResponseField name="message" type="string">
+  Human-readable description of the error.
+</ResponseField>
+
+<ResponseField name="code" type="number">
+  Numeric error code for reliable programmatic handling. See the User Guide for the full list of built-in codes.
+</ResponseField>
+
+### Common HTTP Status Codes
+
+| Code  | Meaning                                                    |
+|-------|------------------------------------------------------------|
+| `200` | Success                                                    |
+| `204` | Success, no response body                                  |
+| `400` | Invalid request (bad parameters, parse errors)             |
+| `403` | Authenticated user lacks the required permission           |
+| `404` | The requested resource does not exist                      |
+| `500` | Internal server error (e.g., database connectivity issues) |
+
+### Authorization Error
+
+When a user lacks permission, the API returns `403` with extended detail:
+
+```json
+{
+  "type": "AuthorizationException",
+  "message": "The user with id 'alice' does not have 'DELETE' permission on resource 'task-1' of type 'Task'.",
+  "code": 0,
+  "userId": "alice",
+  "permissionName": "DELETE",
+  "resourceName": "Task",
+  "resourceId": "task-1"
+}
+```
+
+## REST API Reference Pages
+
+<CardGroup cols={2}>
+  <Card title="Process Definitions" icon="file-code" href="/reference/rest/process-definition">
+    Deploy, list, start, suspend, and activate process definitions
+  </Card>
+  <Card title="Process Instances" icon="circle-play" href="/reference/rest/process-instance">
+    Query, suspend, delete, and manage variables on running instances
+  </Card>
+  <Card title="Tasks" icon="list-check" href="/reference/rest/task">
+    Claim, complete, delegate, and manage user tasks
+  </Card>
+  <Card title="External Tasks" icon="arrow-right-from-bracket" href="/reference/rest/external-task">
+    Fetch, lock, complete, and handle failures for external tasks
+  </Card>
+</CardGroup>
+
+## Decision Definition Endpoint
+
+The `/decision-definition` endpoint lets you query deployed DMN decision definitions and evaluate them directly via REST without going through a process instance. Use it to list definitions by key or version, retrieve a specific definition by ID, and invoke the DMN engine for ad-hoc evaluations.
+
+Key operations available on `/decision-definition`:
+
+- `GET /decision-definition` — list all deployed decision definitions with optional filtering by key, name, or version.
+- `GET /decision-definition/{id}` — retrieve a single decision definition by its internal ID.
+- `GET /decision-definition/key/{key}` — retrieve the latest deployed version by decision key.
+- `POST /decision-definition/{id}/evaluate` — evaluate a decision definition by ID, passing input variables in the request body and receiving the `DmnDecisionResult` as JSON.
+- `POST /decision-definition/key/{key}/evaluate` — evaluate the latest version by key.
+
+<Note>
+You can also evaluate decisions from within a running process instance using the Java `DecisionService` API. See the [DMN Engine reference](/reference/dmn/overview#using-the-decisionservice) for details.
+</Note>

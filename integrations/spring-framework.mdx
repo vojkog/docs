@@ -1,0 +1,415 @@
+---
+title: "Spring Framework Integration for ASEE Flow Applications"
+sidebarTitle: "Spring Framework"
+description: "Wire ASEE Flow into Spring Framework using XML or JavaConfig. Deploy processes, resolve Spring beans in expressions, and integrate transactions."
+---
+
+The ASEE Flow Spring Framework integration lets you configure and bootstrap the process engine as a regular Spring bean, wire it with Spring-managed datasources and transaction managers, deploy BPMN and DMN resources on application startup, and reference Spring beans directly from process expressions and scripts. Use this module when you need direct control over the Spring application context configuration rather than the opinionated defaults provided by the Spring Boot starters.
+
+## Adding the Dependency
+
+Import the Camunda BOM to ensure consistent versions across all ASEE Flow artifacts, then add the Spring integration module for your Spring Framework version.
+
+For **Spring Framework 5**:
+
+```xml
+<dependency>
+  <groupId>org.camunda.bpm</groupId>
+  <artifactId>camunda-engine-spring</artifactId>
+</dependency>
+```
+
+For **Spring Framework 6**:
+
+```xml
+<dependency>
+  <groupId>org.camunda.bpm</groupId>
+  <artifactId>camunda-engine-spring-6</artifactId>
+</dependency>
+```
+
+You must also include the following Spring modules at your chosen Spring version:
+
+```xml
+<properties>
+  <spring.version>X.Y.Z.RELEASE</spring.version>
+</properties>
+
+<dependencyManagement>
+  <dependencies>
+    <dependency>
+      <groupId>org.springframework</groupId>
+      <artifactId>spring-framework-bom</artifactId>
+      <version>${spring.version}</version>
+      <type>pom</type>
+      <scope>import</scope>
+    </dependency>
+  </dependencies>
+</dependencyManagement>
+
+<dependencies>
+  <dependency>
+    <groupId>org.springframework</groupId>
+    <artifactId>spring-context</artifactId>
+  </dependency>
+  <dependency>
+    <groupId>org.springframework</groupId>
+    <artifactId>spring-jdbc</artifactId>
+  </dependency>
+  <dependency>
+    <groupId>org.springframework</groupId>
+    <artifactId>spring-tx</artifactId>
+  </dependency>
+  <dependency>
+    <groupId>org.springframework</groupId>
+    <artifactId>spring-orm</artifactId>
+  </dependency>
+</dependencies>
+```
+
+---
+
+## Bootstrapping the Process Engine
+
+You can bootstrap the engine using either a Spring XML context file or a JavaConfig class.
+
+<Tabs>
+  <Tab title="XML Configuration">
+    Use `SpringProcessEngineConfiguration` as the configuration bean and `ProcessEngineFactoryBean` as the factory. The factory reads the configuration and creates the engine:
+
+    ```xml
+    <bean id="processEngineConfiguration"
+          class="org.camunda.bpm.engine.spring.SpringProcessEngineConfiguration">
+        <!-- datasource, transaction manager, and other properties here -->
+    </bean>
+
+    <bean id="processEngine"
+          class="org.camunda.bpm.engine.spring.ProcessEngineFactoryBean">
+      <property name="processEngineConfiguration" ref="processEngineConfiguration" />
+    </bean>
+    ```
+
+    Expose the individual engine services as beans by calling the relevant factory methods:
+
+    ```xml
+    <bean id="repositoryService" factory-bean="processEngine" factory-method="getRepositoryService" />
+    <bean id="runtimeService"    factory-bean="processEngine" factory-method="getRuntimeService" />
+    <bean id="taskService"       factory-bean="processEngine" factory-method="getTaskService" />
+    <bean id="historyService"    factory-bean="processEngine" factory-method="getHistoryService" />
+    <bean id="managementService" factory-bean="processEngine" factory-method="getManagementService" />
+    ```
+  </Tab>
+  <Tab title="JavaConfig">
+    Define all engine beans in a `@Configuration` class:
+
+    ```java
+    @Configuration
+    public class ExampleProcessEngineConfiguration {
+
+      @Bean
+      public DataSource dataSource() {
+        SimpleDriverDataSource dataSource = new SimpleDriverDataSource();
+        dataSource.setDriverClass(org.h2.Driver.class);
+        dataSource.setUrl("jdbc:h2:mem:camunda;DB_CLOSE_DELAY=-1");
+        dataSource.setUsername("sa");
+        dataSource.setPassword("");
+        return dataSource;
+      }
+
+      @Bean
+      public PlatformTransactionManager transactionManager() {
+        return new DataSourceTransactionManager(dataSource());
+      }
+
+      @Bean
+      public SpringProcessEngineConfiguration processEngineConfiguration() {
+        SpringProcessEngineConfiguration config = new SpringProcessEngineConfiguration();
+        config.setDataSource(dataSource());
+        config.setTransactionManager(transactionManager());
+        config.setDatabaseSchemaUpdate("true");
+        config.setHistory("audit");
+        config.setJobExecutorActivate(true);
+        return config;
+      }
+
+      @Bean
+      public ProcessEngineFactoryBean processEngine() {
+        ProcessEngineFactoryBean factoryBean = new ProcessEngineFactoryBean();
+        factoryBean.setProcessEngineConfiguration(processEngineConfiguration());
+        return factoryBean;
+      }
+
+      @Bean
+      public RepositoryService repositoryService(ProcessEngine processEngine) {
+        return processEngine.getRepositoryService();
+      }
+
+      @Bean
+      public RuntimeService runtimeService(ProcessEngine processEngine) {
+        return processEngine.getRuntimeService();
+      }
+
+      @Bean
+      public TaskService taskService(ProcessEngine processEngine) {
+        return processEngine.getTaskService();
+      }
+
+    }
+    ```
+
+    You can combine the JavaConfig class with component scanning:
+
+    ```java
+    @Configuration
+    @ComponentScan("com.example")
+    public class ExampleProcessEngineConfiguration {
+      // ...
+    }
+    ```
+  </Tab>
+</Tabs>
+
+### Container-managed engine
+
+If you want the engine registered with the ASEE Flow `ProcessEngineService` (for use in multi-application setups), replace `ProcessEngineFactoryBean` with `ManagedProcessEngineFactoryBean` and ensure your server provides JNDI entries for `ProcessEngineService` and `ProcessApplicationService`:
+
+```xml
+<GlobalNamingResources>
+  <Resource name="java:global/camunda-bpm-platform/process-engine/ProcessEngineService!org.camunda.bpm.ProcessEngineService"
+            auth="Container"
+            type="org.camunda.bpm.ProcessEngineService"
+            factory="org.camunda.bpm.container.impl.jndi.ProcessEngineServiceObjectFactory" />
+
+  <Resource name="java:global/camunda-bpm-platform/process-engine/ProcessApplicationService!org.camunda.bpm.ProcessApplicationService"
+            auth="Container"
+            type="org.camunda.bpm.ProcessApplicationService"
+            factory="org.camunda.bpm.container.impl.jndi.ProcessApplicationServiceObjectFactory" />
+</GlobalNamingResources>
+```
+
+### Adding engine plugins
+
+Register plugins by setting a list on the `processEnginePlugins` property of `SpringProcessEngineConfiguration`:
+
+```xml
+<bean id="processEngineConfiguration"
+      class="org.camunda.bpm.engine.spring.SpringProcessEngineConfiguration">
+  <property name="processEnginePlugins">
+    <list>
+      <bean id="spinPlugin"
+            class="org.camunda.spin.plugin.impl.SpinProcessEnginePlugin" />
+    </list>
+  </property>
+</bean>
+```
+
+---
+
+## Automatic Resource Deployment
+
+Spring integration can scan and deploy classpath resources when the engine starts. The engine only creates a new deployment when the resources have actually changed, which avoids redundant deployments during frequent container restarts in test environments.
+
+Configure the resources to scan using the `deploymentResources` property:
+
+```xml
+<bean id="processEngineConfiguration"
+      class="org.camunda.bpm.engine.spring.SpringProcessEngineConfiguration">
+  <property name="deploymentResources">
+    <list>
+      <value>classpath*:/mytest/autodeploy.*.bpmn20</value>
+      <value>classpath*:/mytest/autodeploy.*.png</value>
+    </list>
+  </property>
+</bean>
+
+<bean id="processEngine"
+      class="org.camunda.bpm.engine.spring.ProcessEngineFactoryBean">
+  <property name="processEngineConfiguration" ref="processEngineConfiguration" />
+</bean>
+```
+
+---
+
+## Transaction Integration
+
+When you pass a `DataSource` to `SpringProcessEngineConfiguration`, the engine wraps it internally with `TransactionAwareDataSourceProxy` so that SQL connections participate correctly in Spring-managed transactions. All engine service methods automatically apply `Propagation.REQUIRED` semantics.
+
+The following XML wires a datasource, transaction manager, and the engine together:
+
+```xml
+<bean id="dataSource"
+      class="org.springframework.jdbc.datasource.SimpleDriverDataSource">
+  <property name="driverClass" value="org.h2.Driver" />
+  <property name="url" value="jdbc:h2:mem:camunda;DB_CLOSE_DELAY=1000" />
+  <property name="username" value="sa" />
+  <property name="password" value="" />
+</bean>
+
+<bean id="transactionManager"
+      class="org.springframework.jdbc.datasource.DataSourceTransactionManager">
+  <property name="dataSource" ref="dataSource" />
+</bean>
+
+<bean id="processEngineConfiguration"
+      class="org.camunda.bpm.engine.spring.SpringProcessEngineConfiguration">
+  <property name="dataSource" ref="dataSource" />
+  <property name="transactionManager" ref="transactionManager" />
+  <property name="databaseSchemaUpdate" value="true" />
+  <property name="jobExecutorActivate" value="false" />
+</bean>
+```
+
+<Warning>
+The `transactionManager` and `dataSource` attributes must be consistent — the transaction manager must actually manage the configured data source. A mismatch causes the engine to use auto-commit mode, which can lead to data inconsistencies.
+</Warning>
+
+The engine service methods participate in Spring transactions automatically. The following example shows custom business logic and an engine API call sharing the same transaction:
+
+```java
+public class UserBean {
+
+  // injected by Spring
+  private RuntimeService runtimeService;
+
+  @Transactional
+  public void hello() {
+    // transactional domain work and the engine call are committed together
+    runtimeService.startProcessInstanceByKey("helloProcess");
+  }
+
+  public void setRuntimeService(RuntimeService runtimeService) {
+    this.runtimeService = runtimeService;
+  }
+}
+```
+
+### Using inner Spring transactions
+
+When you nest a `Propagation.REQUIRES_NEW` transaction inside a running `Propagation.REQUIRED` transaction, Spring does not inform the engine that a new transaction boundary exists. If the inner transaction fails, its engine API side-effects are still committed with the outer transaction.
+
+Use `ProcessEngineContext.requiresNew()` to tell the engine to create a separate context for the inner transaction, and always clear it in a `finally` block:
+
+```java
+try {
+  ProcessEngineContext.requiresNew();
+
+  execution.getProcessEngineServices()
+    .getRuntimeService()
+    .startProcessInstanceByKey("EXAMPLE_PROCESS");
+
+} finally {
+  ProcessEngineContext.clear();
+}
+```
+
+---
+
+## Expression Resolving
+
+By default, all Spring beans in the application context are visible to process expressions and scripts. A service task can invoke a Spring bean method using a UEL expression:
+
+```xml
+<serviceTask id="print"
+             camunda:expression="#{printer.printMessage(execution)}" />
+```
+
+Where `printer` is a Spring bean:
+
+```java
+public class Printer {
+  public void printMessage(ActivityExecution execution) {
+    execution.setVariable("myVar", "Hello from Printer!");
+  }
+}
+```
+
+```xml
+<bean id="printer"
+      class="org.camunda.bpm.engine.spring.test.transaction.Printer" />
+```
+
+### Limiting exposed beans
+
+To expose only a specific subset of beans, set the `beans` map on `SpringProcessEngineConfiguration`. Pass an empty map to expose nothing:
+
+```xml
+<bean id="processEngineConfiguration"
+      class="org.camunda.bpm.engine.spring.SpringProcessEngineConfiguration">
+  <property name="beans">
+    <map>
+      <entry key="printer" value-ref="printer" />
+    </map>
+  </property>
+</bean>
+```
+
+### Expression resolving in shared engine deployments
+
+In a shared process engine deployment, multiple applications each maintain their own Spring application context. Use `SpringProcessApplicationElResolver` to delegate expression resolution to the correct application context at runtime:
+
+1. The shared engine identifies which process application owns the running process.
+2. The engine delegates expression resolution to that process application.
+3. The process application delegates to `SpringProcessApplicationElResolver`, which resolves beans from the local Spring context.
+
+<Note>
+`SpringProcessApplicationElResolver` is detected automatically when `camunda-engine-spring` is packaged as a library inside the process application (not as a global server library).
+</Note>
+
+### Using Spring beans in scripts
+
+When using `ProcessEngineFactoryBean`, all Spring beans are accessible inside Groovy, JavaScript, and Jython scripts. The following JavaScript snippet reads a property from a Spring bean:
+
+```javascript
+execution.setVariable('foo', testbean.name);
+```
+
+Where `testbean` is declared in the Spring application context:
+
+```xml
+<bean id="testbean"
+      class="org.camunda.bpm.engine.spring.test.scripttask.Testbean" />
+```
+
+---
+
+## Spring Testing Support
+
+You can test business processes with standard JUnit 4 and Spring testing facilities. Wire a `ProcessEngineRule` bean in your Spring test context:
+
+```xml
+<bean id="processEngineRule" class="org.camunda.bpm.engine.test.ProcessEngineRule">
+  <property name="processEngine" ref="processEngine" />
+</bean>
+```
+
+Then use it in your test class:
+
+```java
+@RunWith(SpringJUnit4ClassRunner.class)
+@ContextConfiguration("classpath:org/camunda/bpm/engine/spring/test/junit4/springTypicalUsageTest-context.xml")
+public class MyBusinessProcessTest {
+
+  @Autowired
+  private RuntimeService runtimeService;
+
+  @Autowired
+  private TaskService taskService;
+
+  @Autowired
+  @Rule
+  public ProcessEngineRule processEngineRule;
+
+  @Test
+  @Deployment
+  public void simpleProcessTest() {
+    runtimeService.startProcessInstanceByKey("simpleProcess");
+    Task task = taskService.createTaskQuery().singleResult();
+    assertEquals("My Task", task.getName());
+
+    taskService.complete(task.getId());
+    assertEquals(0, runtimeService.createProcessInstanceQuery().count());
+  }
+}
+```
+
+The `@Deployment` annotation deploys the BPMN resource named after the test method for the duration of the test and removes it afterwards.

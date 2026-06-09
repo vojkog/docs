@@ -1,0 +1,293 @@
+---
+title: "ASEE Flow Database Connection and Schema Configuration"
+sidebarTitle: "Database"
+description: "Set up the ASEE Flow process engine database: JDBC properties, connection pooling, schema creation strategy, isolation level, and batch processing."
+---
+
+ASEE Flow uses [Apache MyBatis](http://www.mybatis.org/) internally for all database persistence. You connect the engine to your database by providing either raw JDBC connection properties or a pre-built `javax.sql.DataSource` bean. This page covers both approaches, the supported databases, schema management strategies, and connection pool tuning options.
+
+## JDBC Properties Approach
+
+The simplest configuration supplies the four core JDBC properties directly on the `ProcessEngineConfiguration` bean. The engine uses MyBatis's built-in connection pool with these values:
+
+```xml
+<property name="jdbcUrl"      value="jdbc:h2:mem:camunda;DB_CLOSE_DELAY=1000" />
+<property name="jdbcDriver"   value="org.h2.Driver" />
+<property name="jdbcUsername" value="sa" />
+<property name="jdbcPassword" value="" />
+```
+
+| Property | Description |
+|---|---|
+| `jdbcUrl` | The full JDBC URL for your database. |
+| `jdbcDriver` | Fully-qualified class name of the JDBC driver. |
+| `jdbcUsername` | Username used to authenticate with the database. |
+| `jdbcPassword` | Password used to authenticate with the database. |
+
+### Sample JDBC URLs
+
+Use the correct URL format for your database:
+
+<CodeGroup>
+```text H2
+jdbc:h2:tcp://localhost/camunda
+```
+```text MySQL
+jdbc:mysql://localhost:3306/camunda?autoReconnect=true&sendFractionalSeconds=false
+```
+```text PostgreSQL
+jdbc:postgresql://localhost:5432/camunda
+```
+```text Oracle
+jdbc:oracle:thin:@localhost:1521:xe
+```
+```text SQL Server
+jdbc:sqlserver://localhost:1433/camunda
+```
+```text DB2
+jdbc:db2://localhost:50000/camunda
+```
+</CodeGroup>
+
+<Note>
+  The `sendFractionalSeconds=false` parameter is required for MySQL to avoid precision issues with timestamp columns.
+</Note>
+
+## DataSource Bean Approach
+
+For production deployments you typically want full control over your connection pool. Supply a `javax.sql.DataSource` bean instead of the raw JDBC properties. In this example, Apache Commons DBCP is used:
+
+```xml
+<bean id="dataSource" class="org.apache.commons.dbcp.BasicDataSource">
+  <property name="driverClassName" value="com.mysql.jdbc.Driver" />
+  <property name="url"             value="jdbc:mysql://localhost:3306/camunda?sendFractionalSeconds=false" />
+  <property name="username"        value="camunda" />
+  <property name="password"        value="camunda" />
+  <property name="defaultAutoCommit" value="false" />
+</bean>
+
+<bean id="processEngineConfiguration"
+      class="org.camunda.bpm.engine.impl.cfg.StandaloneProcessEngineConfiguration">
+  <property name="dataSource" ref="dataSource" />
+  <!-- other properties ... -->
+</bean>
+```
+
+<Warning>
+  ASEE Flow does not ship a connection pool library. You must add your chosen pool library (e.g., Apache Commons DBCP, HikariCP) to the classpath yourself.
+</Warning>
+
+### Spring Boot: Multiple DataSources
+
+When your Spring Boot application defines more than one `DataSource`, the engine uses the `@Primary` bean by default. To use a secondary datasource, name your bean `camundaBpmDataSource`:
+
+```java
+@Bean
+@Primary
+@ConfigurationProperties(prefix = "datasource.primary")
+public DataSource primaryDataSource() {
+    return DataSourceBuilder.create().build();
+}
+
+@Bean(name = "camundaBpmDataSource")
+@ConfigurationProperties(prefix = "datasource.secondary")
+public DataSource secondaryDataSource() {
+    return DataSourceBuilder.create().build();
+}
+```
+
+If you also need a non-primary `PlatformTransactionManager`, name it `camundaBpmTransactionManager`:
+
+```java
+@Bean(name = "camundaBpmTransactionManager")
+public PlatformTransactionManager camundaTransactionManager(
+        @Qualifier("camundaBpmDataSource") DataSource dataSource) {
+    return new DataSourceTransactionManager(dataSource);
+}
+```
+
+<Warning>
+  The transaction manager and data source beans must match. If they do not, the process engine will use auto-commit mode for each connection, which can lead to data inconsistencies.
+</Warning>
+
+## Connection Pool Tuning (MyBatis Pool)
+
+When you use the JDBC properties approach, the engine builds its own MyBatis connection pool. You can tune it with the following optional properties:
+
+<ParamField path="jdbcMaxActiveConnections" type="integer" default="10">
+  Maximum number of connections the pool keeps open simultaneously.
+</ParamField>
+
+<ParamField path="jdbcMaxIdleConnections" type="integer">
+  Maximum number of idle (unused) connections retained in the pool.
+</ParamField>
+
+<ParamField path="jdbcMaxCheckoutTime" type="integer" default="20000">
+  Milliseconds a connection can be held by a caller before it is forcibly returned to the pool.
+</ParamField>
+
+<ParamField path="jdbcMaxWaitTime" type="integer" default="20000">
+  Milliseconds the pool waits before logging a warning and retrying a connection acquisition. Prevents silent hangs on misconfigured pools.
+</ParamField>
+
+<ParamField path="jdbcStatementTimeout" type="integer">
+  Seconds the JDBC driver waits for a query response before timing out. Default is `null` (no timeout). Not supported for H2.
+</ParamField>
+
+## Database Schema Management
+
+The `databaseSchemaUpdate` property controls how the engine handles its database tables on startup and shutdown:
+
+<ParamField path="databaseSchemaUpdate" type="string" default="true">
+  Schema management strategy. Accepted values:
+
+  - `true` — Check whether the engine's tables exist on startup. If they do not exist, create them. The schema version must match the engine library version.
+  - `false` — Skip the check entirely. Assume tables already exist at the correct version.
+  - `create` — Create the schema when the engine starts (but do not drop it on shutdown).
+  - `create-drop` — Create the schema when the engine starts and drop it when the engine shuts down. Intended for development and testing only.
+  - `drop-create` — Drop the existing schema on startup, then recreate it. All existing data is lost. Intended for development and testing only.
+</ParamField>
+
+<Warning>
+  Manual schema updates (migration scripts) are required when upgrading ASEE Flow to a new version. The engine does not apply migration scripts automatically regardless of the `databaseSchemaUpdate` setting.
+</Warning>
+
+In Spring Boot `application.yml`:
+
+```yaml
+camunda:
+  bpm:
+    database:
+      schema-update: true
+```
+
+## Database Type Detection
+
+ASEE Flow detects your database type automatically from the JDBC connection metadata. You only need to set `databaseType` manually if auto-detection fails:
+
+<ParamField path="databaseType" type="string">
+  Override the auto-detected database type. Accepted values: `h2`, `mysql`, `oracle`, `postgres`, `mssql`, `db2`.
+</ParamField>
+
+In Spring Boot:
+
+```yaml
+camunda:
+  bpm:
+    database:
+      type: postgres
+```
+
+## JDBC Batch Processing
+
+<ParamField path="jdbcBatchProcessing" type="boolean" default="true">
+  Controls whether SQL statements are sent to the database as a batch or one at a time. Batching improves throughput in most environments.
+
+  Known limitations:
+  - Batch processing does not work on Oracle versions earlier than 12.
+  - On MariaDB and DB2 with batch processing enabled, `jdbcStatementTimeout` is ignored.
+</ParamField>
+
+In Spring Boot:
+
+```yaml
+camunda:
+  bpm:
+    database:
+      jdbc-batch-processing: true
+```
+
+## Schema and Table Configuration (Spring Boot)
+
+<ParamField path="camunda.bpm.database.table-prefix" type="string">
+  Prefix applied to all Camunda table names. **Not** applied when `schema-update` is enabled.
+</ParamField>
+
+<ParamField path="camunda.bpm.database.schema-name" type="string">
+  The database schema name to use when constructing table references.
+</ParamField>
+
+## Transaction Isolation Level
+
+ASEE Flow requires the **READ COMMITTED** isolation level. When the engine starts, it checks the configured isolation level and throws an exception if it differs from READ COMMITTED.
+
+If you need to disable this check (for example, during migrations), set:
+
+```xml
+<property name="skipIsolationLevelCheck">true</property>
+```
+
+When `skipIsolationLevelCheck` is `true`, a warning is logged instead of an exception being thrown.
+
+<Warning>
+  Setting the isolation level to REPEATABLE READS is known to cause deadlocks. Do not raise the isolation level above READ COMMITTED.
+</Warning>
+
+## Business Key Uniqueness Constraint
+
+Since Camunda 7.0.0-alpha9, the unique constraint on the business key column was removed from the runtime and history tables. If your application logic relies on this constraint, you can reinstate it manually. Below are the SQL statements for each supported database:
+
+<Tabs>
+  <Tab title="MySQL / PostgreSQL / H2">
+    ```sql
+    -- Runtime table
+    ALTER TABLE ACT_RU_EXECUTION
+      ADD CONSTRAINT ACT_UNIQ_RU_BUS_KEY UNIQUE (PROC_DEF_ID_, BUSINESS_KEY_);
+
+    -- History table
+    ALTER TABLE ACT_HI_PROCINST
+      ADD CONSTRAINT ACT_UNIQ_HI_BUS_KEY UNIQUE (PROC_DEF_ID_, BUSINESS_KEY_);
+    ```
+  </Tab>
+  <Tab title="Oracle">
+    ```sql
+    -- Runtime table
+    CREATE UNIQUE INDEX ACT_UNIQ_RU_BUS_KEY ON ACT_RU_EXECUTION (
+        CASE WHEN BUSINESS_KEY_ IS NULL THEN NULL ELSE PROC_DEF_ID_ END,
+        CASE WHEN BUSINESS_KEY_ IS NULL THEN NULL ELSE BUSINESS_KEY_ END
+    );
+
+    -- History table
+    CREATE UNIQUE INDEX ACT_UNIQ_HI_BUS_KEY ON ACT_HI_PROCINST (
+        CASE WHEN BUSINESS_KEY_ IS NULL THEN NULL ELSE PROC_DEF_ID_ END,
+        CASE WHEN BUSINESS_KEY_ IS NULL THEN NULL ELSE BUSINESS_KEY_ END
+    );
+    ```
+  </Tab>
+  <Tab title="SQL Server">
+    ```sql
+    -- Runtime table
+    CREATE UNIQUE INDEX ACT_UNIQ_RU_BUS_KEY
+      ON ACT_RU_EXECUTION (PROC_DEF_ID_, BUSINESS_KEY_)
+      WHERE BUSINESS_KEY_ IS NOT NULL;
+
+    -- History table
+    CREATE UNIQUE INDEX ACT_UNIQ_HI_BUS_KEY
+      ON ACT_HI_PROCINST (PROC_DEF_ID_, BUSINESS_KEY_)
+      WHERE BUSINESS_KEY_ IS NOT NULL;
+    ```
+  </Tab>
+  <Tab title="DB2">
+    ```sql
+    -- Runtime table
+    ALTER TABLE ACT_RU_EXECUTION
+      ADD UNI_BUSINESS_KEY VARCHAR(255) NOT NULL GENERATED ALWAYS AS
+        (CASE WHEN "BUSINESS_KEY_" IS NULL THEN "ID_" ELSE "BUSINESS_KEY_" END);
+    ALTER TABLE ACT_RU_EXECUTION
+      ADD UNI_PROC_DEF_ID VARCHAR(64) NOT NULL GENERATED ALWAYS AS
+        (CASE WHEN "PROC_DEF_ID_" IS NULL THEN "ID_" ELSE "PROC_DEF_ID_" END);
+    CREATE UNIQUE INDEX ACT_UNIQ_RU_BUS_KEY
+      ON ACT_RU_EXECUTION (UNI_PROC_DEF_ID, UNI_BUSINESS_KEY);
+
+    -- History table
+    ALTER TABLE ACT_HI_PROCINST
+      ADD UNI_BUSINESS_KEY VARCHAR(255) NOT NULL GENERATED ALWAYS AS
+        (CASE WHEN "BUSINESS_KEY_" IS NULL THEN "ID_" ELSE "BUSINESS_KEY_" END);
+    ALTER TABLE ACT_HI_PROCINST
+      ADD UNI_PROC_DEF_ID VARCHAR(64) NOT NULL GENERATED ALWAYS AS
+        (CASE WHEN "PROC_DEF_ID_" IS NULL THEN "ID_" ELSE "PROC_DEF_ID_" END);
+    CREATE UNIQUE INDEX ACT_UNIQ_HI_BUS_KEY
+      ON ACT_HI_PROCINST (UNI_PROC_DEF_ID, UNI_BUSINESS_KEY);
+    ```
+  </Tab>
+</Tabs>

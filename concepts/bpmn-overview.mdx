@@ -1,0 +1,102 @@
+---
+title: "BPMN 2.0 in ASEE Flow: Tasks, Events, and Gateways"
+sidebarTitle: "BPMN 2.0"
+description: "Learn how ASEE Flow implements BPMN 2.0: process definitions, instances, tokens, and supported element types—tasks, events, gateways, and subprocesses."
+---
+
+Business Process Model and Notation (BPMN) 2.0 is the primary workflow standard supported by ASEE Flow. You use BPMN 2.0 to model executable process definitions that the engine runs as live process instances. ASEE Flow implements BPMN 2.0 to a high degree of coverage, giving you access to the full range of tasks, events, gateways, and subprocess constructs defined by the standard.
+
+## Key Concepts
+
+### Process Definitions
+
+A process definition is the Java representation of a BPMN 2.0 XML file. It describes the structure and behavior of your process—the steps, their order, the conditions that govern flow, and the actions taken at each step. You deploy a process definition to the engine using the `RepositoryService`. Once deployed, the definition is stored in the database and available for instantiation.
+
+### Process Instances
+
+A process instance is a single execution of a process definition. For any given definition there are typically many instances running concurrently. Each instance carries its own set of process variables that hold the data flowing through that specific execution. You start process instances through the `RuntimeService`.
+
+### Tokens and Executions
+
+BPMN 2.0 uses the concept of a **token** to represent the current position in a running process. In ASEE Flow, tokens are represented as **executions**—objects that point to the element of the process definition where execution is currently waiting or active. An execution is a pointer you can query through the `RuntimeService` to understand where a process instance is at any point in time.
+
+## Supported Element Types
+
+ASEE Flow supports the following BPMN 2.0 element categories.
+
+### Tasks
+
+Tasks are the atomic units of work in a process. ASEE Flow supports the following task types:
+
+| Task Type | Description |
+|---|---|
+| **Service Task** | Executes automated work by invoking Java code, an expression, a script, or a connector. |
+| **User Task** | Requires a human user to perform work. Creates a task entry in the assignee's task list. |
+| **Script Task** | Executes a script written in a JSR-223 compatible language (Groovy, JavaScript, etc.). |
+| **Business Rule Task** | Invokes a DMN decision deployed to the engine. |
+| **Send Task** | Sends a message to an external participant. |
+| **Receive Task** | Waits for a message to arrive from an external participant. |
+| **Manual Task** | Documents work performed outside of the engine with no automation. |
+
+Task markers—loop, multi-instance parallel, and multi-instance sequential—can be applied to most task types to enable repeated execution.
+
+### Events
+
+Events represent something that happens during a process. ASEE Flow supports start events, intermediate events (both catching and throwing), and end events. Events can carry different payloads:
+
+- **None** – plain flow control with no trigger or result
+- **Message** – triggers or signals based on a named message
+- **Timer** – triggers based on a date, duration, or repeating cycle
+- **Signal** – broadcasts to all waiting listeners in the engine
+- **Error** – catches or throws named error conditions for error handling
+- **Escalation** – catches or throws escalation signals up the process hierarchy
+- **Conditional** – triggers when a boolean condition evaluates to true
+- **Compensation** – triggers rollback of previously completed activities
+- **Cancel** – cancels a transaction subprocess
+- **Link** – connects flow elements within the same process for reuse
+- **Terminate** – ends all active paths in the process immediately
+
+Intermediate events can be attached to task or subprocess boundaries (interrupting or non-interrupting) to handle exceptions or trigger parallel flows.
+
+### Gateways
+
+Gateways control how the flow of tokens splits and merges in a process:
+
+| Gateway | Behavior |
+|---|---|
+| **Exclusive (XOR)** | Routes the token along exactly one outgoing sequence flow based on conditions. |
+| **Inclusive (OR)** | Activates one or more outgoing flows based on conditions; merges when all active paths complete. |
+| **Parallel (AND)** | Splits the token onto all outgoing flows simultaneously; merges when all parallel branches complete. |
+| **Event-Based** | Routes flow based on which event occurs first after the gateway. |
+
+### Subprocesses
+
+Subprocesses let you group activities and manage scope:
+
+| Type | Description |
+|---|---|
+| **Embedded Subprocess** | An inline group of activities sharing the parent's variable scope. Supports boundary events. |
+| **Call Activity** | Invokes a separately deployed process definition as a reusable building block. |
+| **Event Subprocess** | Triggered by an event; runs within the scope of its parent process or subprocess. |
+| **Transaction Subprocess** | Encloses activities in a transactional boundary; supports compensation and cancel events. |
+
+## Reference Documentation
+
+<CardGroup cols={2}>
+  <Card title="Tasks Reference" icon="list-check" href="/reference/bpmn/tasks">
+    Detailed configuration for every task type, including delegation code, expression language, and task markers.
+  </Card>
+  <Card title="Events Reference" icon="bolt" href="/reference/bpmn/events">
+    Complete coverage of start, intermediate, and end events with XML examples for each event type.
+  </Card>
+  <Card title="Gateways Reference" icon="code-branch" href="/reference/bpmn/gateways">
+    Gateway behavior, sequence flow conditions, and examples for exclusive, inclusive, parallel, and event-based gateways.
+  </Card>
+  <Card title="Subprocesses Reference" icon="sitemap" href="/reference/bpmn/subprocesses">
+    Embedded subprocesses, call activities, event subprocesses, and transaction subprocesses with full XML and configuration examples.
+  </Card>
+</CardGroup>
+
+<Tip>
+  You design and model BPMN 2.0 diagrams using the ASEE Flow Modeler. The modeler produces standard BPMN 2.0 XML that you deploy directly to the engine without any transformation step.
+</Tip>

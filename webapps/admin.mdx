@@ -1,0 +1,153 @@
+---
+title: "Admin: Users, Groups, and Authorization in ASEE Flow"
+sidebarTitle: "Admin"
+description: "Create and manage users and groups, configure authorization rules, grant granular permissions across resource types, and connect to LDAP."
+---
+
+Admin is the ASEE Flow web application for identity and access management. It lets you create and manage users and groups through the engine's Identity Service, and control access to resources through the engine's Authorization Service. Open Admin at [http://localhost:8080/camunda/app/admin/](http://localhost:8080/camunda/app/admin/).
+
+<Note>
+  Admin also supports connecting to an external LDAP system. When LDAP is configured, user and group management is handled by your directory service and Admin becomes read-only for identity data.
+</Note>
+
+---
+
+## User Management
+
+The **Users** menu lets you add, edit, and delete user profiles. You can also manage group memberships and change passwords from here.
+
+### Initial User Setup
+
+If no administrator account exists yet, the first time you access Cockpit or Tasklist you will see a setup screen. Use it to create an initial administrator account. Note that administrator accounts are per process engine — if you run multiple engines, you need to set up an admin user for each one separately.
+
+When you install the default ASEE Flow distribution with demo content, a demo administrator is pre-configured:
+
+| Field | Value |
+|---|---|
+| Username | `demo` |
+| Password | `demo` |
+
+### My Profile
+
+Click your username in the Users menu (or the top-right avatar in any web app) to access **My Profile**. From here you can:
+
+- **Profile** — update your display name or email address. The user account ID cannot be changed.
+- **Account** — change your password, unlock your account, or delete it permanently. Deletion cannot be undone.
+- **Groups** — view your current group memberships. Administrators can also assign accounts to other groups from here.
+
+### Administrator Account
+
+Users who belong to the **camunda-admin** group have administrator privileges. There must always be at least one member in this group — if the group becomes empty, the initial setup screen appears again. As an administrator you can define authorization rules for all resource types in the engine.
+
+---
+
+## Group Management
+
+The **Groups** menu lets you create, edit, and delete user groups. You can also view the members of each group from the group detail page.
+
+Groups are referenced in authorization rules, filter permissions, and user task candidate group assignments. Keep group names consistent with what you use in your BPMN processes.
+
+---
+
+## Authorization Management
+
+The Authorization Management section lets you define which users and groups can access which resources and what they can do with them. You can manage authorizations for resources including **Applications**, **Process Definitions**, **Process Instances**, **Tasks**, **Filters**, **Users**, **Groups**, and more.
+
+<Note>
+  The Authorization Management menu is only accessible to users with `READ` permission on the Authorization resource.
+</Note>
+
+### How Authorizations Work
+
+Each authorization rule has three components:
+
+| Component | Description |
+|---|---|
+| **Identity** | The user or group the rule applies to. |
+| **Resource type** | The type of object being protected (e.g., Process Definition, Task, Application). |
+| **Permission** | What the identity is allowed to do (e.g., `READ`, `UPDATE`, `CREATE`, `DELETE`, `ALL`). |
+| **Resource ID** | The specific resource instance, or `*` for all instances of the type. |
+
+User-specific rules take precedence over group rules.
+
+### Granting Application Access
+
+To give a group access to a specific web application, navigate to **Authorization → Application** and create a new rule:
+
+<Steps>
+  <Step title="Create an Application Authorization for a group">
+    Select the **Application** resource type, choose the group (e.g., `support`), select the permission `ACCESS`, and enter the application name (e.g., `tasklist`) as the resource ID.
+  </Step>
+  <Step title="Create an Application Authorization for a specific user">
+    Create a second rule with the same structure but target a specific user ID instead of a group. This gives that user access to an additional application (e.g., `cockpit`).
+  </Step>
+  <Step title="Verify access">
+    Log in with the affected user accounts and confirm they can open the expected applications.
+  </Step>
+</Steps>
+
+### Granting Read-Only Cockpit Access to a Group
+
+To give a group the ability to see everything in Cockpit without the ability to change anything:
+
+1. Grant the group `ACCESS` permission for the **Application** resource with resource ID `cockpit`.
+2. Grant the group `READ` permission for the **Process Definition** resource with resource ID `*` (all definitions).
+3. Grant the group `READ` permission for the **Process Instance** resource with resource ID `*` (all instances).
+4. Grant the group `READ` permission for the **Task** resource with resource ID `*` (all tasks).
+
+Individual users in the group may still have additional permissions that override the group rule.
+
+### Restricting Access to a Single Process
+
+To give a group full management access to one specific process (identified by its process definition key):
+
+1. Grant the group `ALL` permissions for **Process Definition** with the process key as the resource ID (e.g., `invoice`).
+2. Grant the group `READ` permission for **Process Instance** with resource ID `*`.
+
+This lets group members see and manage only that process and its instances.
+
+### Granting Permission to Start Processes from Tasklist
+
+For users or a group to start a process from Tasklist, you need a combination of permissions:
+
+<Steps>
+  <Step title="Grant Tasklist access">
+    Add an **Application** authorization for the group with resource ID `tasklist`.
+  </Step>
+  <Step title="Grant READ and CREATE_INSTANCE on the process definition">
+    Add a **Process Definition** authorization for the group, granting `READ` and `CREATE_INSTANCE`, using the process definition key as the resource ID.
+  </Step>
+  <Step title="Grant CREATE on process instances">
+    Add a **Process Instance** authorization for the group, granting `CREATE`, with resource ID `*`. The asterisk is required because instance IDs are generated at runtime.
+  </Step>
+</Steps>
+
+### Restricting Access to a Single Process Instance
+
+To limit a group's access to one specific running process instance:
+
+1. Grant `READ` permission for **Process Definition** so the group can see the process in Cockpit.
+2. Look up the running process instance ID in Cockpit (from the process definition's instance list).
+3. Create a **Process Instance** authorization for the group granting `ALL` permissions, using the specific instance ID as the resource ID.
+
+The group's permissions are then limited to that one instance. When the instance ends, the permission no longer applies to any new instances.
+
+### Granting Access to Filters
+
+For users to see tasks through a Tasklist filter, they need `READ` permission on that filter's resource ID. You can find a filter's resource ID in the filter settings within Tasklist. Set the permission in **Authorization → Filter**.
+
+### Granting Access to Individual Tasks
+
+To restrict a task to a specific group:
+
+1. Grant the group `READ` permission on **Filter** resources so tasks appear in Tasklist.
+2. In Cockpit's process instance view, assign the desired task to the group using the user tasks panel. This automatically creates an authorization entry granting `READ` and `UPDATE` permissions on that task (using the task ID as the resource ID).
+
+### Creating a Second Administrator
+
+To create an additional administrator account, choose one of the following approaches:
+
+- Add the user to the **camunda-admin** group.
+- Use the Administrator Authorization Plugin and configure the target user or group.
+- Create a custom group (e.g., `administrator`), grant it `ALL` permissions on every resource type with resource ID `*`, and add the user to the group.
+- Grant `ALL` permissions directly to a specific user account.

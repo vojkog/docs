@@ -1,0 +1,288 @@
+---
+title: "BPMN Gateway Types Reference for ASEE Flow"
+sidebarTitle: "Gateways"
+description: "Reference for BPMN 2.0 gateway types — Exclusive, Parallel, Inclusive, and Event-Based — with XML examples and how sequence flow conditions work."
+---
+
+Gateways control token flow through a process. They let you model decisions based on data, split execution into parallel paths, and synchronise those paths back together. ASEE Flow supports four gateway types, each with distinct merging and splitting semantics, plus conditional and default sequence flows that work with any gateway.
+
+<CardGroup cols={2}>
+  <Card title="Exclusive Gateway (XOR)" icon="code-branch" href="#exclusive-gateway-xor">
+    Route to exactly one outgoing path based on evaluated conditions.
+  </Card>
+  <Card title="Parallel Gateway" icon="arrows-split-up-and-left" href="#parallel-gateway">
+    Fork into all paths simultaneously and join when all arrive.
+  </Card>
+  <Card title="Inclusive Gateway" icon="diagram-venn" href="#inclusive-gateway">
+    Activate one or more paths based on conditions; join only active paths.
+  </Card>
+  <Card title="Event-Based Gateway" icon="bolt" href="#event-based-gateway">
+    Wait for the first of several events and route accordingly.
+  </Card>
+</CardGroup>
+
+---
+
+## Sequence Flows and Conditions
+
+A sequence flow is the connector between two elements of a process. After an element completes, all outgoing sequence flows are followed by default, creating parallel paths of execution.
+
+### Conditional Sequence Flow
+
+A conditional sequence flow carries a `conditionExpression` that the engine evaluates when the source activity completes. When the condition is `true`, that path is taken.
+
+```xml
+<sequenceFlow id="flow" sourceRef="theStart" targetRef="theTask">
+  <conditionExpression xsi:type="tFormalExpression">
+    <![CDATA[${order.price > 100 && order.price < 250}]]>
+  </conditionExpression>
+</sequenceFlow>
+```
+
+You can also invoke a method that returns a boolean:
+
+```xml
+<conditionExpression xsi:type="tFormalExpression">
+  <![CDATA[${order.isStandardOrder()}]]>
+</conditionExpression>
+```
+
+Or use a scripting language directly:
+
+```xml
+<conditionExpression xsi:type="tFormalExpression" language="groovy">
+  <![CDATA[status == 'complete']]>
+</conditionExpression>
+```
+
+Use `camunda:resource` on a `conditionExpression` to reference an external script file:
+
+```xml
+<conditionExpression xsi:type="tFormalExpression" language="groovy"
+  camunda:resource="org/camunda/bpm/example/condition.groovy" />
+```
+
+### Default Sequence Flow
+
+Any task or gateway can designate one outgoing flow as its default. The engine takes this flow only when no other condition evaluates to `true`. Conditions on the default flow are always ignored.
+
+```xml
+<exclusiveGateway id="exclusiveGw" name="Exclusive Gateway" default="flow4" />
+
+<sequenceFlow id="flow2" sourceRef="exclusiveGw" targetRef="theTask1">
+  <conditionExpression xsi:type="tFormalExpression">${x == 1}</conditionExpression>
+</sequenceFlow>
+
+<sequenceFlow id="flow3" sourceRef="exclusiveGw" targetRef="theTask2">
+  <conditionExpression xsi:type="tFormalExpression">${x == 2}</conditionExpression>
+</sequenceFlow>
+
+<!-- Default flow — taken when neither x==1 nor x==2 -->
+<sequenceFlow id="flow4" sourceRef="exclusiveGw" targetRef="theTask3" />
+```
+
+### Sequence Flow Extensions
+
+| Category | Items |
+|---|---|
+| **Elements** | `camunda:executionListener` |
+| **Condition expression attributes** | `camunda:resource` |
+
+---
+
+## Exclusive Gateway (XOR)
+
+An exclusive gateway — also called an XOR gateway — evaluates all outgoing sequence flows in the order they appear in the XML and selects the first one whose condition is `true`. Exactly one path is taken.
+
+When no condition evaluates to `true` and no default flow is set, the engine throws a runtime exception. To prevent this, always define a default flow on exclusive gateways.
+
+<Note>
+  A gateway element with no icon inside it defaults to exclusive semantics, but you should explicitly use the X-marker for clarity.
+</Note>
+
+```xml
+<exclusiveGateway id="exclusiveGw" name="Exclusive Gateway" default="flow4" />
+
+<sequenceFlow id="flow2" sourceRef="exclusiveGw" targetRef="theTask1" name="${x==1}">
+  <conditionExpression xsi:type="tFormalExpression">${x == 1}</conditionExpression>
+</sequenceFlow>
+
+<sequenceFlow id="flow3" sourceRef="exclusiveGw" targetRef="theTask2" name="${x==2}">
+  <conditionExpression xsi:type="tFormalExpression">${x == 2}</conditionExpression>
+</sequenceFlow>
+
+<sequenceFlow id="flow4" sourceRef="exclusiveGw" targetRef="theTask3" name="else" />
+```
+
+### Supported Extensions
+
+| Category | Items |
+|---|---|
+| **Attributes** | `camunda:asyncBefore`, `camunda:asyncAfter`, `camunda:exclusive`, `camunda:jobPriority` |
+| **Elements** | `camunda:failedJobRetryTimeCycle`, `camunda:executionListener` |
+| **Constraints** | `camunda:exclusive` is only evaluated when `camunda:asyncBefore` or `camunda:asyncAfter` is `true`. |
+
+---
+
+## Parallel Gateway
+
+A parallel gateway introduces true concurrency into a process. It has two behaviours depending on how sequence flows are connected:
+
+- **Fork**: all outgoing sequence flows are followed simultaneously, creating one concurrent execution per flow.
+- **Join**: all concurrent executions wait at the gateway until the number of arrived tokens equals the number of incoming sequence flows, then continue.
+
+A parallel gateway can act as both fork and join in a single element if it has multiple incoming and multiple outgoing flows.
+
+<Note>
+  Conditions on sequence flows connected to a parallel gateway are ignored — the gateway always follows all outgoing paths regardless of conditions.
+</Note>
+
+```xml
+<parallelGateway id="myParallelGateway" />
+```
+
+A complete fork-join example:
+
+```xml
+<startEvent id="theStart" />
+<sequenceFlow id="flow1" sourceRef="theStart" targetRef="fork" />
+
+<parallelGateway id="fork" />
+<sequenceFlow sourceRef="fork" targetRef="receivePayment" />
+<sequenceFlow sourceRef="fork" targetRef="shipOrder" />
+
+<userTask id="receivePayment" name="Receive Payment" />
+<sequenceFlow sourceRef="receivePayment" targetRef="join" />
+
+<userTask id="shipOrder" name="Ship Order" />
+<sequenceFlow sourceRef="shipOrder" targetRef="join" />
+
+<parallelGateway id="join" />
+<sequenceFlow sourceRef="join" targetRef="archiveOrder" />
+
+<userTask id="archiveOrder" name="Archive Order" />
+<sequenceFlow sourceRef="archiveOrder" targetRef="theEnd" />
+
+<endEvent id="theEnd" />
+```
+
+Parallel gateways do not need to be balanced — the number of incoming and outgoing flows can differ.
+
+### Supported Extensions
+
+| Category | Items |
+|---|---|
+| **Attributes** | `camunda:asyncBefore`, `camunda:asyncAfter`, `camunda:exclusive`, `camunda:jobPriority` |
+| **Elements** | `camunda:failedJobRetryTimeCycle`, `camunda:executionListener` |
+
+---
+
+## Inclusive Gateway
+
+The inclusive gateway combines exclusive and parallel semantics. It evaluates conditions on all outgoing sequence flows and follows every flow whose condition is `true` — potentially multiple paths simultaneously. On the join side, it waits only for incoming flows that are actually active (i.e., carry a process token).
+
+- **Fork**: follows all outgoing flows with a `true` condition in parallel.
+- **Join**: waits only for the incoming flows that have an active token. This is the key difference from the Parallel Gateway.
+
+```xml
+<inclusiveGateway id="myInclusiveGateway" />
+```
+
+A complete fork-join example:
+
+```xml
+<inclusiveGateway id="fork" />
+<sequenceFlow sourceRef="fork" targetRef="receivePayment">
+  <conditionExpression xsi:type="tFormalExpression">${paymentReceived == false}</conditionExpression>
+</sequenceFlow>
+<sequenceFlow sourceRef="fork" targetRef="shipOrder">
+  <conditionExpression xsi:type="tFormalExpression">${shipOrder == true}</conditionExpression>
+</sequenceFlow>
+
+<userTask id="receivePayment" name="Receive Payment" />
+<sequenceFlow sourceRef="receivePayment" targetRef="join" />
+
+<userTask id="shipOrder" name="Ship Order" />
+<sequenceFlow sourceRef="shipOrder" targetRef="join" />
+
+<inclusiveGateway id="join" />
+```
+
+If no condition evaluates to `true` and no default flow is defined, the engine throws an exception.
+
+### ASEE Flow Specific Behaviour
+
+The inclusive gateway join triggers when:
+
+1. It has received a number of tokens greater than or equal to the number of incoming sequence flows, **or**
+2. It has received fewer tokens than incoming flows but there are no more tokens that can reach the gateway.
+
+If a token takes a different turn (for example, due to a boundary event) and can no longer reach the join, the join will not wait for it.
+
+<Tip>
+  In complex scenarios with parallel branches feeding into an inclusive gateway join, consider using an Exclusive Gateway instead to avoid ambiguous join behaviour.
+</Tip>
+
+### Supported Extensions
+
+| Category | Items |
+|---|---|
+| **Attributes** | `camunda:asyncBefore`, `camunda:asyncAfter`, `camunda:exclusive`, `camunda:jobPriority` |
+| **Elements** | `camunda:failedJobRetryTimeCycle`, `camunda:executionListener` |
+
+---
+
+## Event-Based Gateway
+
+The event-based gateway makes a routing decision based on which event occurs first. When execution arrives at the gateway, the process suspends and subscribes to all events connected via outgoing sequence flows. The first event that fires continues the process along that path; all other subscriptions are cancelled.
+
+Every outgoing sequence flow of an event-based gateway must connect to an `intermediateCatchEvent`. The following restrictions apply:
+
+- The gateway must have two or more outgoing sequence flows.
+- All targets must be `intermediateCatchEvent` elements.
+- Each target catch event must have exactly one incoming sequence flow.
+
+```xml
+<definitions>
+  <signal id="alertSignal" name="alert" />
+  <process id="catchSignal">
+    <startEvent id="start" />
+    <sequenceFlow sourceRef="start" targetRef="gw1" />
+
+    <eventBasedGateway id="gw1" />
+
+    <sequenceFlow sourceRef="gw1" targetRef="signalEvent" />
+    <sequenceFlow sourceRef="gw1" targetRef="timerEvent" />
+
+    <!-- Catch the signal first... -->
+    <intermediateCatchEvent id="signalEvent" name="Alert">
+      <signalEventDefinition signalRef="alertSignal" />
+    </intermediateCatchEvent>
+
+    <!-- ...or wait 10 minutes for the timer -->
+    <intermediateCatchEvent id="timerEvent" name="Timeout">
+      <timerEventDefinition>
+        <timeDuration>PT10M</timeDuration>
+      </timerEventDefinition>
+    </intermediateCatchEvent>
+
+    <sequenceFlow sourceRef="signalEvent" targetRef="task" />
+    <sequenceFlow sourceRef="timerEvent" targetRef="exGw1" />
+
+    <userTask id="task" name="Handle alert" />
+    <exclusiveGateway id="exGw1" />
+    <sequenceFlow sourceRef="task" targetRef="exGw1" />
+    <sequenceFlow sourceRef="exGw1" targetRef="end" />
+
+    <endEvent id="end" />
+  </process>
+</definitions>
+```
+
+### Supported Extensions
+
+| Category | Items |
+|---|---|
+| **Attributes** | `camunda:asyncBefore`, `camunda:exclusive`, `camunda:jobPriority` |
+| **Elements** | `camunda:failedJobRetryTimeCycle`, `camunda:executionListener` |
+| **Constraints** | `camunda:exclusive` is only evaluated when `camunda:asyncBefore` is `true`. |

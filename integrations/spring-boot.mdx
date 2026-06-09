@@ -1,0 +1,417 @@
+---
+title: "Spring Boot Integration for ASEE Flow Applications"
+sidebarTitle: "Spring Boot"
+description: "Add ASEE Flow Spring Boot starters for the engine, REST API, and web apps. Configure datasources, application.yml properties, and version compatibility."
+---
+
+ASEE Flow ships four Spring Boot starters that pre-configure the process engine, the REST API, and the bundled web applications so you can run a fully operational workflow server from an executable JAR with an embedded Tomcat and a single embedded process engine. Adding a starter to your classpath is all you need to activate its auto-configuration — no boilerplate XML required. Java 17 is the minimum runtime requirement for all starters.
+
+## Starters
+
+ASEE Flow provides four starters you compose according to your needs:
+
+| Starter artifact | What it activates |
+|---|---|
+| `camunda-bpm-spring-boot-starter` | Process engine only |
+| `camunda-bpm-spring-boot-starter-rest` | Process engine + REST API |
+| `camunda-bpm-spring-boot-starter-webapp` | Process engine + web applications (community) |
+| `camunda-bpm-spring-boot-starter-webapp-ee` | Process engine + web applications (enterprise) |
+
+## Adding the Engine Starter
+
+Add the following dependency to your `pom.xml` to enable ASEE Flow auto-configuration:
+
+<CodeGroup>
+```xml Maven
+<dependency>
+  <groupId>org.camunda.bpm.springboot</groupId>
+  <artifactId>camunda-bpm-spring-boot-starter</artifactId>
+  <version>7.23.0</version>
+</dependency>
+```
+```groovy Gradle
+implementation 'org.camunda.bpm.springboot:camunda-bpm-spring-boot-starter:7.23.0'
+```
+</CodeGroup>
+
+## Adding the REST API Starter
+
+To expose the REST API at `http://localhost:8080/engine-rest`, include the REST starter instead:
+
+<CodeGroup>
+```xml Maven
+<dependency>
+  <groupId>org.camunda.bpm.springboot</groupId>
+  <artifactId>camunda-bpm-spring-boot-starter-rest</artifactId>
+  <version>7.23.0</version>
+</dependency>
+```
+```groovy Gradle
+implementation 'org.camunda.bpm.springboot:camunda-bpm-spring-boot-starter-rest:7.23.0'
+```
+</CodeGroup>
+
+The application path defaults to `engine-rest`. To change it, set the following property in your `application.properties`:
+
+```properties
+spring.jersey.application-path=myapplicationpath
+```
+
+To extend the Jersey configuration or register additional JAX-RS resources, extend `CamundaJerseyResourceConfig`:
+
+```java
+@Component
+@ApplicationPath("/engine-rest")
+public class JerseyConfig extends CamundaJerseyResourceConfig {
+
+  @Override
+  protected void registerAdditionalResources() {
+    register(...);
+  }
+
+}
+```
+
+## Adding the Web Applications Starter
+
+To serve the bundled web applications at `http://localhost:8080/camunda/app/`, add the webapp starter:
+
+<CodeGroup>
+```xml Maven
+<dependency>
+  <groupId>org.camunda.bpm.springboot</groupId>
+  <artifactId>camunda-bpm-spring-boot-starter-webapp</artifactId>
+  <version>7.23.0</version>
+</dependency>
+```
+```groovy Gradle
+implementation 'org.camunda.bpm.springboot:camunda-bpm-spring-boot-starter-webapp:7.23.0'
+```
+</CodeGroup>
+
+For the enterprise edition, use the `webapp-ee` artifact instead and supply a license file:
+
+<CodeGroup>
+```xml Maven
+<dependency>
+  <groupId>org.camunda.bpm.springboot</groupId>
+  <artifactId>camunda-bpm-spring-boot-starter-webapp-ee</artifactId>
+  <version>7.23.0</version>
+</dependency>
+```
+```groovy Gradle
+implementation 'org.camunda.bpm.springboot:camunda-bpm-spring-boot-starter-webapp-ee:7.23.0'
+```
+</CodeGroup>
+
+<Tip>
+Place a file named `camunda-license.txt` on your classpath, or set `camunda.bpm.license-file` to a URL pointing to your license. The engine inserts the key into the database automatically on startup.
+</Tip>
+
+You can change the webapp application path and disable the root redirect with these properties:
+
+```properties
+camunda.bpm.webapp.application-path=/my/application/path
+camunda.bpm.webapp.index-redirect-enabled=false
+```
+
+---
+
+## Auto-Configuration
+
+The auto-starter uses the `ProcessEnginePlugin` mechanism to configure the engine in sections. Each section is represented by a marker interface:
+
+- `CamundaProcessEngineConfiguration`
+- `CamundaDatasourceConfiguration`
+- `CamundaHistoryConfiguration`
+- `CamundaHistoryLevelAutoHandlingConfiguration`
+- `CamundaJobConfiguration`
+- `CamundaDeploymentConfiguration`
+- `CamundaAuthorizationConfiguration`
+- `CamundaFailedJobConfiguration`
+- `CamundaMetricsConfiguration`
+
+### Datasource wiring
+
+By default, the primary `DataSource` and `PlatformTransactionManager` beans are wired with the process engine configuration. If you use multiple datasources and do not want to use the `@Primary` one for the engine, declare a bean named `camundaBpmDataSource`:
+
+```java
+@Bean
+@Primary
+@ConfigurationProperties(prefix="datasource.primary")
+public DataSource primaryDataSource() {
+  return DataSourceBuilder.create().build();
+}
+
+@Bean(name="camundaBpmDataSource")
+@ConfigurationProperties(prefix="datasource.secondary")
+public DataSource secondaryDataSource() {
+  return DataSourceBuilder.create().build();
+}
+```
+
+Similarly, you can wire a dedicated transaction manager named `camundaBpmTransactionManager`:
+
+```java
+@Bean
+@Primary
+public PlatformTransactionManager primaryTransactionManager() {
+  return new JpaTransactionManager();
+}
+
+@Bean(name="camundaBpmTransactionManager")
+public PlatformTransactionManager camundaTransactionManager(
+    @Qualifier("camundaBpmDataSource") DataSource dataSource) {
+  return new DataSourceTransactionManager(dataSource);
+}
+```
+
+<Warning>
+The wired data source and transaction manager beans must match. If the transaction manager does not manage the ASEE Flow data source, the engine falls back to auto-commit mode, which can cause database inconsistencies.
+</Warning>
+
+### Overriding a default configuration section
+
+Provide a bean implementing the relevant marker interface to replace a default configuration section:
+
+```java
+@Configuration
+public class MyCamundaConfiguration {
+
+  @Bean
+  public static CamundaDatasourceConfiguration camundaDatasourceConfiguration() {
+    return new MyCamundaDatasourceConfiguration();
+  }
+
+}
+```
+
+### Adding extra engine plugins
+
+Implement `ProcessEnginePlugin` (or extend `AbstractCamundaConfiguration`) and use the Spring ordering mechanism to control when your plugin runs relative to the defaults:
+
+```java
+@Component
+@Order(Ordering.DEFAULT_ORDER + 1)
+public class MyCustomConfiguration extends AbstractCamundaConfiguration {
+
+  @Override
+  public void preInit(SpringProcessEngineConfiguration springProcessEngineConfiguration) {
+    // your customization
+  }
+
+}
+```
+
+### History event handler
+
+To supply a custom `HistoryEventHandler`, register it as a bean:
+
+```java
+@Bean
+public HistoryEventHandler customHistoryEventHandler() {
+  return new CustomHistoryEventHanlder();
+}
+```
+
+---
+
+## application.yml Configuration Properties
+
+You can control the majority of engine settings through `application.yaml`. Properties not listed here can be set via the `generic-properties` escape hatch.
+
+<Tabs>
+  <Tab title="General">
+    | Property | Description | Default |
+    |---|---|---|
+    | `camunda.bpm.enabled` | Disable auto-configuration (useful in integration tests) | `true` |
+    | `camunda.bpm.process-engine-name` | Name of the process engine | Camunda default |
+    | `camunda.bpm.history-level` | History level (`NONE`, `ACTIVITY`, `AUDIT`, `FULL`) | `FULL` |
+    | `camunda.bpm.auto-deployment-enabled` | Auto-deploy classpath resources on startup | `true` |
+    | `camunda.bpm.deployment-resource-pattern` | Glob pattern for auto-deployment | `classpath*:**/*.bpmn`, `*.dmn`, `*.cmmn`, etc. |
+    | `camunda.bpm.default-number-of-retries` | Job retry count before raising an incident | `3` |
+    | `camunda.bpm.id-generator` | ID generator: `simple`, `strong`, or `prefixed` | `strong` |
+    | `camunda.bpm.license-file` | URL to license file (enterprise only) | — |
+  </Tab>
+  <Tab title="Job Execution">
+    | Property | Description | Default |
+    |---|---|---|
+    | `camunda.bpm.job-execution.enabled` | Create a `JobExecutor` bean | `true` |
+    | `camunda.bpm.job-execution.deployment-aware` | Limit job executor to its own deployments | `false` |
+    | `camunda.bpm.job-execution.core-pool-size` | Thread pool core size (>1 enables parallelism) | `3` |
+    | `camunda.bpm.job-execution.max-pool-size` | Maximum parallel threads | `10` |
+    | `camunda.bpm.job-execution.queue-capacity` | Work queue size | `3` |
+    | `camunda.bpm.job-execution.lock-time-in-millis` | Exclusive lock duration per job | `300000` |
+    | `camunda.bpm.job-execution.max-jobs-per-acquisition` | Maximum jobs per acquisition cycle | `3` |
+    | `camunda.bpm.job-execution.wait-time-in-millis` | Idle wait before re-polling | `5000` |
+    | `camunda.bpm.job-execution.max-wait` | Maximum idle wait cap | `60000` |
+  </Tab>
+  <Tab title="Database">
+    | Property | Description | Default |
+    |---|---|---|
+    | `camunda.bpm.database.schema-update` | Schema update strategy (`true`, `false`, `create`, `create-drop`, `drop-create`) | `true` |
+    | `camunda.bpm.database.type` | Database type (`h2`, `mysql`, `oracle`, `postgres`, `mssql`, `db2`) | Auto-detected |
+    | `camunda.bpm.database.table-prefix` | Prefix for all ASEE Flow tables | Camunda default |
+    | `camunda.bpm.database.schema-name` | Schema name | Camunda default |
+    | `camunda.bpm.database.jdbc-batch-processing` | Use JDBC batch statements | `true` |
+  </Tab>
+  <Tab title="Webapp & Security">
+    | Property | Description | Default |
+    |---|---|---|
+    | `camunda.bpm.webapp.enabled` | Enable webapp auto-configuration | `true` |
+    | `camunda.bpm.webapp.application-path` | Webapp context path | `/camunda` |
+    | `camunda.bpm.webapp.index-redirect-enabled` | Redirect `/` to bundled `index.html` | `true` |
+    | `camunda.bpm.webapp.csrf.target-origin` | Expected deployment domain for CSRF checks | Not set |
+    | `camunda.bpm.webapp.csrf.enable-secure-cookie` | Set `Secure` flag on CSRF cookie | `false` |
+    | `camunda.bpm.webapp.csrf.enable-same-site-cookie` | Set `SameSite` flag on CSRF cookie | `true` |
+    | `camunda.bpm.authorization.enabled` | Enable authorization checks | Camunda default |
+    | `camunda.bpm.authorization.tenant-check-enabled` | Enforce tenant isolation | `true` |
+    | `camunda.bpm.admin-user.id` | Bootstrap admin username | — |
+    | `camunda.bpm.admin-user.password` | Bootstrap admin password | same as `id` |
+  </Tab>
+  <Tab title="Eventing">
+    | Property | Description | Default |
+    |---|---|---|
+    | `camunda.bpm.eventing.execution` | Publish `DelegateExecution` events to Spring | `true` |
+    | `camunda.bpm.eventing.history` | Publish history events to Spring | `true` |
+    | `camunda.bpm.eventing.task` | Publish task events to Spring | `true` |
+    | `camunda.bpm.eventing.skippable` | Register listeners as skippable | `true` |
+  </Tab>
+</Tabs>
+
+### Full example
+
+The following `application.yaml` shows a representative configuration:
+
+```yaml
+camunda.bpm:
+  admin-user:
+    id: kermit
+    password: superSecret
+    firstName: Kermit
+  filter:
+    create: All tasks
+  history-level: FULL
+  job-execution:
+    core-pool-size: 5
+    max-pool-size: 20
+  database:
+    schema-update: true
+```
+
+To set a property not listed in the table above, use `generic-properties`:
+
+```yaml
+camunda:
+  bpm:
+    generic-properties:
+      properties:
+        enable-password-policy: true
+```
+
+<Note>
+Overriding an already-exposed property via `generic-properties` has no effect. Use the dedicated property key for all properties that appear in the table above.
+</Note>
+
+---
+
+## Process Applications
+
+By default, the starter uses `SpringProcessEngineConfiguration` auto-deployment, which scans the classpath for BPMN, DMN, and CMMN resources. Since version 1.2.0, you can opt into the `SpringBootProcessApplication` model instead, which respects the `META-INF/processes.xml` deployment descriptor and all associated features.
+
+Add `@EnableProcessApplication` to your main application class:
+
+```java
+@SpringBootApplication
+@EnableProcessApplication("myProcessApplicationName")
+public class MyApplication {
+  // ...
+}
+```
+
+<Note>
+Using `@EnableProcessApplication` disables classpath auto-deployment. The engine only deploys resources listed in or scanned from `META-INF/processes.xml`.
+</Note>
+
+### Deployment callbacks
+
+Because `@EnableProcessApplication` does not require extending `ProcessApplication`, the `@PostDeploy` and `@PreUndeploy` annotations are not available. Use Spring application event listeners instead:
+
+```java
+@EventListener
+public void onPostDeploy(PostDeployEvent event) {
+  // runs after the process application is deployed
+}
+
+@EventListener
+public void onPreUndeploy(PreUndeployEvent event) {
+  // runs before the process application is undeployed
+}
+```
+
+---
+
+## Configuring Spin Data Formats
+
+The starter automatically configures the Spin Jackson JSON data format when `camunda-spin-dataformat-json-jackson` is on the classpath. To add Java 8 date/time support, include:
+
+```xml
+<dependencies>
+  <dependency>
+    <groupId>org.camunda.bpm</groupId>
+    <artifactId>camunda-engine-plugin-spin</artifactId>
+  </dependency>
+  <dependency>
+    <groupId>org.camunda.spin</groupId>
+    <artifactId>camunda-spin-dataformat-json-jackson</artifactId>
+  </dependency>
+  <dependency>
+    <groupId>com.fasterxml.jackson.datatype</groupId>
+    <artifactId>jackson-datatype-jdk8</artifactId>
+  </dependency>
+</dependencies>
+```
+
+<Warning>
+Do not use `camunda-spin-dataformat-all` together with the auto-configuration. That artifact shades Jackson, which breaks the auto-configurators. Use the standard Spin custom data-format configuration approach instead.
+</Warning>
+
+---
+
+## Version Compatibility
+
+Each Spring Boot Starter version is bound to a specific ASEE Flow engine version and Spring Boot version. Only the combinations listed below are recommended for production use.
+
+<Note>
+Starting with version 7.13.0, the Spring Boot Starter and the ASEE Flow engine share the same version number. Simply pick the starter version that matches the engine version you want to run.
+</Note>
+
+| Starter version | Engine version | Spring Boot version |
+|---|---|---|
+| 3.4.x | 7.12.0 | 2.2.x |
+| 7.13.x / 7.13.3+ | 7.13.x | 2.2.x / 2.3.x |
+| 7.14.x / 7.14.2+ | 7.14.x | 2.3.x / 2.4.x |
+| 7.15.x / 7.15.3+ | 7.15.x | 2.4.x / 2.5.x |
+| 7.16.x / 7.16.3+ | 7.16.x | 2.5.x / 2.6.x |
+| 7.17.x / 7.17.2+ | 7.17.x | 2.6.x / 2.7.x |
+| 7.18.x, 7.19.x | 7.18.x, 7.19.x | 2.7.x |
+| 7.20.x / 7.20.3+ | 7.20.x | 3.1.x / 3.2.x |
+| 7.21.x / 7.21.3+ | 7.21.x | 3.2.x / 3.3.x |
+| 7.22.x / 7.22.2+ | 7.22.x | 3.3.x / 3.4.x |
+| 7.23.x | 7.23.x | 3.4.x |
+
+When a minor starter version supports multiple Spring Boot versions, the oldest is used by default. To upgrade to a newer supported Spring Boot version, pin it via `dependencyManagement`:
+
+```xml
+<dependencyManagement>
+  <dependencies>
+    <dependency>
+      <groupId>org.springframework.boot</groupId>
+      <artifactId>spring-boot-dependencies</artifactId>
+      <version>3.4.0</version>
+      <type>pom</type>
+      <scope>import</scope>
+    </dependency>
+  </dependencies>
+</dependencyManagement>
+```

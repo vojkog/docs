@@ -1,0 +1,490 @@
+---
+title: "BPMN Event Types Reference for ASEE Flow"
+sidebarTitle: "Events"
+description: "Reference for BPMN 2.0 event types — Start, End, Intermediate, Timer, Message, Error, Signal, Escalation, Conditional — with XML examples and supported triggers."
+---
+
+Events describe something that happens during the life of a process. ASEE Flow supports the full BPMN 2.0 event catalogue, including Start events, End events, Intermediate catching and throwing events, and Boundary events. Each event can carry a trigger — Timer, Message, Error, Signal, Escalation, or Conditional — which determines when and how the event fires.
+
+<CardGroup cols={2}>
+  <Card title="Start Events" icon="play" href="#start-events">
+    Define where a process or subprocess begins.
+  </Card>
+  <Card title="Timer Events" icon="clock" href="#timer-events">
+    Trigger on a fixed date, after a duration, or on a repeating cycle.
+  </Card>
+  <Card title="Message Events" icon="envelope" href="#message-events">
+    Catch or throw a directed, named message to a single recipient.
+  </Card>
+  <Card title="Error Events" icon="triangle-exclamation" href="#error-events">
+    Signal and catch business errors using an error code.
+  </Card>
+  <Card title="Signal Events" icon="tower-broadcast" href="#signal-events">
+    Broadcast a named signal to all active handlers globally.
+  </Card>
+</CardGroup>
+
+---
+
+## Start Events
+
+Start events define where a process or subprocess begins. The engine requires at least one start event per process definition.
+
+Supported start event trigger types:
+
+- **None (Blank)** — starts when `runtimeService.startProcessInstanceByKey(...)` is called.
+- **Timer** — starts at a scheduled time or interval.
+- **Message** — starts when a named message is received.
+- **Signal** — starts when a named signal is thrown.
+- **Conditional** — starts when a condition expression becomes true.
+
+There can be at most one blank or timer start event per process definition. Multiple message or signal start events are allowed.
+
+### Asynchronous Instantiation
+
+Declare a start event as asynchronous to defer initial execution to the job executor:
+
+```xml
+<startEvent id="startEvent" camunda:asyncBefore="true" />
+```
+
+### Supported Extensions
+
+| Category | Items |
+|---|---|
+| **Attributes** | `camunda:asyncBefore`, `camunda:asyncAfter`, `camunda:exclusive`, `camunda:formHandlerClass`, `camunda:formKey`, `camunda:formRef`, `camunda:formRefBinding`, `camunda:formRefVersion`, `camunda:initiator`, `camunda:jobPriority` |
+| **Elements** | `camunda:failedJobRetryTimeCycle`, `camunda:formData`, `camunda:formProperty` |
+| **Constraints** | `camunda:asyncBefore` and `camunda:initiator` are only available on start events of a top-level Process. `camunda:formHandlerClass` and `camunda:formKey` are only available on the initial start event of a Process. |
+
+---
+
+## Timer Events
+
+Timer events fire based on an ISO 8601 time definition. They can act as Start events, Intermediate catching events, or Boundary events. Timers are only fired when the Job Executor is enabled.
+
+### Timer Definitions
+
+A `timerEventDefinition` element must contain exactly one of the following child elements:
+
+<Tabs>
+  <Tab title="timeDate">
+    Fire at a specific point in time (ISO 8601 instant).
+
+    ```xml
+    <timerEventDefinition>
+      <timeDate>2011-03-11T12:13:14Z</timeDate>
+    </timerEventDefinition>
+    ```
+  </Tab>
+  <Tab title="timeDuration">
+    Fire after a duration has elapsed (ISO 8601 duration).
+
+    ```xml
+    <!-- Fires after 10 days -->
+    <timerEventDefinition>
+      <timeDuration>P10D</timeDuration>
+    </timerEventDefinition>
+    ```
+  </Tab>
+  <Tab title="timeCycle">
+    Fire on a repeating interval (ISO 8601 repeating interval or cron expression).
+
+    ```xml
+    <!-- Repeat 3 times, every 10 hours -->
+    <timerEventDefinition>
+      <timeCycle>R3/PT10H</timeCycle>
+    </timerEventDefinition>
+    ```
+  </Tab>
+</Tabs>
+
+You can also use expressions for any timer type so the value is resolved dynamically from process variables:
+
+```xml
+<boundaryEvent id="escalationTimer" cancelActivity="true" attachedToRef="firstLineSupport">
+  <timerEventDefinition>
+    <timeDuration>${duration}</timeDuration>
+  </timerEventDefinition>
+</boundaryEvent>
+```
+
+<Note>
+  Timer configurations that omit a time zone (e.g., `2022-03-11T12:13:14`) are interpreted in the local JVM time zone. Specify UTC (e.g., `2022-03-11T12:13:14Z`) to avoid daylight-saving-time surprises.
+</Note>
+
+### Timer Start Event
+
+The timer start event creates a new process instance at a scheduled time. It is registered automatically when the process is deployed — you do not need to call `startProcessInstanceBy...`.
+
+```xml
+<!-- Starts 4 times in 5-minute intervals from 2022-03-11 12:13 UTC+01 -->
+<startEvent id="theStart">
+  <timerEventDefinition>
+    <timeCycle>R4/2022-03-11T12:13+01/PT5M</timeCycle>
+  </timerEventDefinition>
+</startEvent>
+```
+
+### Timer Intermediate Catching Event
+
+Acts as a wait state. The process waits at this event for the specified duration, then continues.
+
+```xml
+<intermediateCatchEvent id="timer">
+  <timerEventDefinition>
+    <timeDuration>PT5M</timeDuration>
+  </timerEventDefinition>
+</intermediateCatchEvent>
+```
+
+### Timer Boundary Event
+
+Attaches to an activity and interrupts it (or runs alongside it) when the timer fires.
+
+```xml
+<!-- Non-interrupting: cancelActivity="false" keeps the original activity alive -->
+<boundaryEvent id="escalationTimer" cancelActivity="false">
+  <timerEventDefinition>
+    <timeDuration>PT4H</timeDuration>
+  </timerEventDefinition>
+</boundaryEvent>
+```
+
+### Supported Extensions
+
+| Category | Items |
+|---|---|
+| **Attributes** | `camunda:asyncBefore`, `camunda:asyncAfter`, `camunda:exclusive`, `camunda:jobPriority` |
+| **Elements** | `camunda:failedJobRetryTimeCycle`, `camunda:inputOutput` |
+
+---
+
+## Message Events
+
+Message events reference a named message. Unlike signals, a message is always directed at a single recipient. You declare messages at the `definitions` level and reference them from event definitions throughout the process.
+
+### Defining a Message
+
+```xml
+<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL"
+             xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+             targetNamespace="Examples">
+
+  <message id="newInvoice" name="newInvoiceMessage" />
+  <message id="payment" name="paymentMessage" />
+
+  <process id="invoiceProcess">
+    <startEvent id="messageStart">
+      <messageEventDefinition messageRef="newInvoice" />
+    </startEvent>
+
+    <intermediateCatchEvent id="paymentEvt">
+      <messageEventDefinition messageRef="payment" />
+    </intermediateCatchEvent>
+  </process>
+</definitions>
+```
+
+You can use expressions in message names (except for top-level process start events) to resolve the name dynamically:
+
+```xml
+<message id="newInvoice" name="newInvoiceMessage-${execution.processBusinessKey}" />
+```
+
+### Message Correlation API
+
+ASEE Flow's `RuntimeService` provides a fluent correlation API. Correlation succeeds when a single matching process definition or execution is found.
+
+```java
+MessageCorrelationResult result = runtimeService
+  .createMessageCorrelation("messageName")
+  .processInstanceBusinessKey("AB-123")
+  .setVariable("payment_type", "creditCard")
+  .correlateWithResult();
+```
+
+To start a new process instance by message:
+
+```java
+ProcessInstance instance = runtimeService
+  .createMessageCorrelation("messageName")
+  .processInstanceBusinessKey("businessKey")
+  .setVariable("name", "value")
+  .correlateStartMessage();
+```
+
+### Message Start Event
+
+```xml
+<startEvent id="messageStart">
+  <messageEventDefinition messageRef="newInvoice" />
+</startEvent>
+```
+
+### Message Intermediate Catching Event
+
+```xml
+<intermediateCatchEvent id="message">
+  <messageEventDefinition messageRef="newCustomerMessage" />
+</intermediateCatchEvent>
+```
+
+### Message Intermediate Throwing Event
+
+Sends a message to an external service — behaves like a Service Task.
+
+```xml
+<intermediateThrowEvent id="message">
+  <messageEventDefinition camunda:class="org.camunda.bpm.MyMessageServiceDelegate" />
+</intermediateThrowEvent>
+```
+
+### Message End Event
+
+Ends the current execution path and sends a message — behaves like a Service Task.
+
+```xml
+<endEvent id="end">
+  <messageEventDefinition camunda:class="org.camunda.bpm.MyMessageServiceDelegate" />
+</endEvent>
+```
+
+### Supported Extensions (messageEventDefinition)
+
+| Category | Items |
+|---|---|
+| **Attributes** | `camunda:class`, `camunda:delegateExpression`, `camunda:expression`, `camunda:resultVariable`, `camunda:topic`, `camunda:type`, `camunda:taskPriority` |
+| **Elements** | `camunda:field`, `camunda:connector` |
+| **Constraints** | One of `camunda:class`, `camunda:delegateExpression`, `camunda:type`, or `camunda:expression` is mandatory on throwing/end events. `camunda:type` can only be set to `external`. |
+
+---
+
+## Error Events
+
+Error events model business errors — distinct from technical Java exceptions. A BPMN error carries an `errorCode` and can optionally carry a message. Errors propagate upward through scopes until a matching boundary event catches them.
+
+### Defining an Error
+
+```xml
+<definitions>
+  <error id="myError" errorCode="ERROR-OCCURED" name="ERROR-OCCURED" />
+
+  <process>
+    <endEvent id="myErrorEndEvent">
+      <errorEventDefinition errorRef="myError" />
+    </endEvent>
+  </process>
+</definitions>
+```
+
+You can also use a Java class name as the `errorCode` to match exceptions thrown from delegation code:
+
+```xml
+<error id="myException"
+       errorCode="com.company.MyBusinessException"
+       name="myBusinessException" />
+```
+
+Add a human-readable message with expression support using `camunda:errorMessage`:
+
+```xml
+<error id="myError" errorCode="ERROR-OCCURED" name="ERROR-OCCURED"
+       camunda:errorMessage="Something went wrong: ${errorCause}" />
+```
+
+### Error Start Event
+
+An error start event can only trigger an Event Subprocess — it cannot start a top-level process. It is always interrupting.
+
+```xml
+<subProcess id="SubProcess_1" triggeredByEvent="true">
+  <startEvent id="myErrorStartEvent">
+    <errorEventDefinition errorRef="myException"
+                          camunda:errorCodeVariable="myErrorVariable"
+                          camunda:errorMessageVariable="myErrorMessageVariable" />
+  </startEvent>
+</subProcess>
+```
+
+Omit `errorRef` to catch any error event in scope.
+
+### Error End Event
+
+Throws an error that propagates up to the nearest matching error boundary event.
+
+```xml
+<endEvent id="myErrorEndEvent">
+  <errorEventDefinition errorRef="myError" />
+</endEvent>
+```
+
+### Error Boundary Event
+
+Catches errors thrown within the scope of the attached activity. Destroys the activity and follows the boundary event's outgoing sequence flow.
+
+```xml
+<boundaryEvent id="catchError" attachedToRef="mySubProcess">
+  <errorEventDefinition errorRef="myError"
+                        camunda:errorCodeVariable="myErrorVariable"
+                        camunda:errorMessageVariable="myErrorMessageVariable" />
+</boundaryEvent>
+```
+
+Omit `errorRef` to catch any error regardless of code.
+
+### External Task Error Definitions
+
+For external service tasks, you can define error events triggered by an expression:
+
+```xml
+<serviceTask id="validateAddressTask"
+             camunda:type="external"
+             camunda:topic="AddressValidation">
+  <extensionElements>
+    <camunda:errorEventDefinition id="addressErrorDefinition"
+      errorRef="addressError"
+      expression="${externalTask.getErrorDetails().contains('address error found')}" />
+  </extensionElements>
+</serviceTask>
+```
+
+### Catch and Re-Throw Pattern
+
+An event subprocess can catch an error and then re-throw it to a higher scope, allowing hierarchical error handling in nested subprocess structures.
+
+### Supported Extensions
+
+| Category | Items |
+|---|---|
+| **Attributes (event)** | `camunda:asyncBefore`, `camunda:asyncAfter`, `camunda:errorCodeVariable`, `camunda:errorMessageVariable`, `camunda:exclusive`, `camunda:jobPriority` |
+| **Attributes (error element)** | `camunda:errorMessage` |
+| **Elements** | `camunda:inputOutput` |
+
+---
+
+## Signal Events
+
+Signal events reference a named signal with global broadcast semantics — when a signal is thrown, all active handlers for that signal receive it, even across different process instances.
+
+### Defining a Signal
+
+Declare signals at the `definitions` level and reference them with `signalRef`:
+
+```xml
+<definitions>
+  <signal id="alertSignal" name="alert" />
+
+  <process id="catchSignal">
+    <intermediateThrowEvent id="throwSignalEvent" name="Alert">
+      <signalEventDefinition signalRef="alertSignal" />
+    </intermediateThrowEvent>
+
+    <intermediateCatchEvent id="catchSignalEvent" name="On Alert">
+      <signalEventDefinition signalRef="alertSignal" />
+    </intermediateCatchEvent>
+  </process>
+</definitions>
+```
+
+Signal names also support expressions for dynamic resolution:
+
+```xml
+<signal id="alertSignal" name="alert-${execution.processBusinessKey}" />
+```
+
+### Throwing Signals via the Java API
+
+```java
+// Broadcast to all subscribers
+runtimeService.createSignalEvent("signalName")
+  .setVariables(variables)
+  .send();
+
+// Deliver to a single execution
+runtimeService.createSignalEvent("signalName")
+  .executionId(executionId)
+  .setVariables(variables)
+  .send();
+```
+
+### Signal Start Event
+
+```xml
+<startEvent id="signalStart">
+  <signalEventDefinition signalRef="alertSignal" />
+</startEvent>
+```
+
+### Signal Intermediate Catching Event
+
+```xml
+<intermediateCatchEvent id="signal">
+  <signalEventDefinition signalRef="newCustomerSignal" />
+</intermediateCatchEvent>
+```
+
+### Signal Boundary Event
+
+```xml
+<boundaryEvent id="boundary" attachedToRef="task" cancelActivity="true">
+  <signalEventDefinition signalRef="alertSignal" />
+</boundaryEvent>
+```
+
+### Signal Intermediate Throwing Event
+
+Throws the signal synchronously by default. Use `camunda:asyncBefore="true"` for asynchronous delivery via the job executor.
+
+```xml
+<intermediateThrowEvent id="signal">
+  <signalEventDefinition signalRef="newCustomerSignal" camunda:asyncBefore="true" />
+</intermediateThrowEvent>
+```
+
+### Signal End Event
+
+```xml
+<endEvent id="signal">
+  <signalEventDefinition signalRef="newCustomerSignal" />
+</endEvent>
+```
+
+### Passing Variables with Signals
+
+You can pass variables from the throwing instance to all catching instances using `camunda:in` extension elements inside the `signalEventDefinition`:
+
+```xml
+<signalEventDefinition signalRef="newCustomerSignal">
+  <extensionElements>
+    <!-- Map a single variable -->
+    <camunda:in source="throwingVariableName" target="catchingVariableName" />
+
+    <!-- Map using an expression -->
+    <camunda:in sourceExpression="${X + 5}" target="Y" />
+
+    <!-- Pass all variables -->
+    <camunda:in variables="all" />
+
+    <!-- Pass only local variables -->
+    <camunda:in variables="all" local="true" />
+  </extensionElements>
+</signalEventDefinition>
+```
+
+Pass a business key to signal-catching process instances that use a Signal Start Event:
+
+```xml
+<camunda:in businessKey="${execution.processBusinessKey}" />
+```
+
+### Supported Extensions (Throwing/End Signal Events)
+
+| Category | Items |
+|---|---|
+| **Elements** | `camunda:in`, `camunda:failedJobRetryTimeCycle`, `camunda:inputOutput` |
+
+### Supported Extensions (Catching Signal Events)
+
+| Category | Items |
+|---|---|
+| **Elements** | `camunda:inputOutput` |

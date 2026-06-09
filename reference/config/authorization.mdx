@@ -1,0 +1,310 @@
+---
+title: "Authorization and Permissions Configuration: ASEE Flow"
+sidebarTitle: "Authorization"
+description: "Configure authorization checks, resource permissions, revoke rules, admin bootstrap, and the Java authorization API for ASEE Flow access control."
+---
+
+ASEE Flow's authorization service lets you control which users and groups can interact with which resources — process definitions, tasks, deployments, and more. Authorization is disabled by default because it adds query overhead and complexity. You should only enable it when untrusted parties have direct access to the process engine API. This page explains how the authorization model works and how to configure it for your deployment.
+
+## When to Enable Authorization
+
+You do **not** need authorization if your application completely controls which API methods users can call. A Java application that wraps the engine API and applies its own access logic does not require the engine's built-in authorization checks.
+
+You **do** need authorization in these situations:
+
+- The ASEE Flow REST API is exposed directly to users who should not have full access, even after authentication.
+- The ASEE Flow web applications (Cockpit, Tasklist, Admin) are exposed to users who should have restricted access.
+- Untrusted users can directly construct queries and commands executed on the process engine.
+
+**Example:** If a user accesses the engine through a controlled Java application, the application can restrict task queries to only the current user's tasks. But if the REST API is directly accessible, a malicious user could query all tasks regardless of assignment. In that case, you need authorization enabled to enforce visibility rules at the engine level.
+
+<Note>
+  Authorization checks are only performed when **both** of the following are true: `authorizationEnabled` is `true` **and** a user is currently authenticated. If no user is authenticated, the engine performs no authorization checks regardless of the configuration.
+</Note>
+
+## Core Concepts
+
+### Identities
+
+ASEE Flow distinguishes between two identity types: **users** and **groups**. Authorizations can target an individual user, a group, or all users (`userId = ANY`).
+
+### Permissions
+
+A permission defines the action an identity is allowed to perform on a resource. The basic permissions are:
+
+| Permission | Meaning |
+|---|---|
+| `None` | No action (does not mean "no permissions granted"). |
+| `All` | Grants all permissions. Revoking any single permission removes `All`. |
+| `Read` | View the resource. |
+| `Update` | Modify the resource. |
+| `Create` | Create new instances of the resource. |
+| `Delete` | Delete the resource. |
+| `Access` | Access a web application (Application resource only). |
+
+A single authorization object can grant multiple permissions at once:
+
+```java
+authorization.addPermission(Permissions.READ);
+authorization.addPermission(Permissions.UPDATE);
+authorization.addPermission(Permissions.DELETE);
+```
+
+### Resources
+
+Resources are the entities that permissions are applied to:
+
+| Resource Name | Integer ID | Resource Identifier |
+|---|---|---|
+| Application (Cockpit, Tasklist, …) | 0 | `admin` / `cockpit` / `tasklist` / `*` |
+| User | 1 | User ID |
+| Group | 2 | Group ID |
+| Group Membership | 3 | Group ID |
+| Authorization | 4 | Authorization ID |
+| Filter | 5 | Filter ID |
+| Process Definition | 6 | Process Definition Key |
+| Task | 7 | Task ID |
+| Process Instance | 8 | Process Instance ID |
+| Deployment | 9 | Deployment ID |
+| Decision Definition | 10 | Decision Definition Key |
+| Tenant | 11 | Tenant ID |
+| Tenant Membership | 12 | Tenant ID |
+| Batch | 13 | Batch ID |
+| Decision Requirements Definition | 14 | Decision Requirements Definition Key |
+| Report | 15 | Report ID |
+| Dashboard | 16 | Dashboard ID |
+| User Operation Log Category | 17 | User Operation Log Entry Category |
+| Historic Task | 19 | Historic Task ID |
+| Historic Process Instance | 20 | Historic Process Instance ID |
+| System | 21 | `*` (wildcard only) |
+
+<Note>
+  When creating an authorization with **Create** permission only, set the Resource ID to `*` (wildcard), because the specific ID of the resource to be created does not yet exist.
+</Note>
+
+### Authorization Types
+
+There are three authorization types that control how permissions compose:
+
+| Type | Constant | Description |
+|---|---|---|
+| Global | `AUTH_TYPE_GLOBAL` | Applies to all users (`userId = ANY`). Sets the baseline permission for a resource type. |
+| Grant | `AUTH_TYPE_GRANT` | Grants specific permissions to a user or group. Commonly used to add permissions on top of a restrictive global baseline. |
+| Revoke | `AUTH_TYPE_REVOKE` | Revokes specific permissions from a user or group. Commonly used to narrow down a permissive global grant. |
+
+<Warning>
+  Revoke authorizations carry a significant performance cost, especially for high-cardinality resources like tasks and process instances. On PostgreSQL and DB2 they are effectively unusable at scale. Use the `never` setting for `authorizationCheckRevokes` whenever possible.
+</Warning>
+
+### Authorization Precedence
+
+When multiple authorizations apply to the same user and resource, the engine resolves conflicts using these rules (highest precedence first):
+
+1. Authorization for a specific resource instance takes precedence over one covering all instances of that type.
+2. Authorization for an individual user takes precedence over one for a group.
+3. A group authorization takes precedence over a global authorization.
+4. A group Grant authorization takes precedence over a group Revoke authorization.
+5. A user Grant authorization takes precedence over a user Revoke authorization.
+
+## Permissions by Resource
+
+### Standard CRUD Permissions
+
+The **Read**, **Update**, **Create**, and **Delete** permissions are available on the following resources:
+
+| Resource | Read | Update | Create | Delete |
+|---|:---:|:---:|:---:|:---:|
+| Authorization | ✓ | ✓ | ✓ | ✓ |
+| Batch | ✓ | ✓ | ✓ | ✓ |
+| Decision Definition | ✓ | ✓ | | |
+| Decision Requirements Definition | ✓ | | | |
+| Deployment | ✓ | | ✓ | ✓ |
+| Filter | ✓ | ✓ | ✓ | ✓ |
+| Group | ✓ | ✓ | ✓ | ✓ |
+| Group Membership | | | ✓ | ✓ |
+| Process Definition | ✓ | ✓ | | ✓ |
+| Process Instance | ✓ | ✓ | ✓ | ✓ |
+| Task | ✓ | ✓ | ✓ | ✓ |
+| Historic Task | ✓ | | | |
+| Historic Process Instance | ✓ | | | |
+| Tenant | ✓ | ✓ | ✓ | ✓ |
+| Tenant Membership | | | ✓ | ✓ |
+| User | ✓ | ✓ | ✓ | ✓ |
+| User Operation Log Category | ✓ | ✓ | | ✓ |
+
+### Additional Task Permissions
+
+Beyond **Read**, **Update**, and **Delete**, the Task resource supports three fine-grained permissions:
+
+| Permission | Allows |
+|---|---|
+| `Task Work` | Claim and complete the task, but not assign or re-distribute it. |
+| `Task Assign` | Set assignee, owner, candidates, priority, name, description, due date, and follow-up date. |
+| `Update Variable` | Set and remove task-local variables. |
+
+If a user has the broader **Update** permission, all of those task actions are permitted. Use `Task Work` and `Task Assign` when you need finer control over what users can do with a task.
+
+The `defaultUserPermissionNameForTask` engine configuration property sets which permission is automatically granted to users who are related to a task as assignee, candidate user, candidate group member, or owner. If not set, **Update** is granted by default.
+
+### Additional Process Definition Permissions
+
+Beyond **Read**, **Update**, and **Delete**, the Process Definition resource supports:
+
+`Read Task`, `Update Task`, `Task Work`, `Task Assign`, `Create Instance`, `Read Instance`, `Update Instance`, `Retry Job`, `Suspend`, `Suspend Instance`, `Update Instance Variable`, `Update Task Variable`, `Migrate Instance`, `Delete Instance`, `Read History`, `Delete History`, `Update History`
+
+The **Create Instance** permission is required to start new process instances. Starting a process instance also requires the **Create** permission on the Process Instance resource.
+
+### Application Permissions
+
+The Application resource exclusively supports the **Access** permission, which controls whether a user can open a web application. The valid resource IDs are:
+
+- `admin`
+- `cockpit`
+- `tasklist`
+- `optimize`
+- `*` (all applications)
+
+### Historic Instance Permissions
+
+By default, historic data visibility follows the same rules as runtime data. You can enable per-instance historic permissions to restrict which users can query history for specific process or task instances:
+
+```xml
+<property name="enableHistoricInstancePermissions">true</property>
+```
+
+<Note>
+  Enabling historic instance permissions adds more complex SQL queries. This may degrade performance on high-volume systems. Additionally, when a user is added as an identity link to a task, that user is automatically authorized to read the associated history data.
+</Note>
+
+## Configuration Options
+
+### Enable Authorization Checks
+
+<ParamField path="authorizationEnabled" type="boolean" default="false">
+  Master switch for authorization. Set to `true` to enable checks globally. In Spring Boot: `camunda.bpm.authorization.enabled`.
+</ParamField>
+
+<ParamField path="authorizationEnabledForCustomCode" type="boolean" default="false">
+  When `true`, authorization checks are also performed for commands executed inside delegation code such as Java Delegates. In Spring Boot: `camunda.bpm.authorization.enabled-for-custom-code`.
+</ParamField>
+
+<ParamField path="authorizationCheckRevokes" type="string" default="auto">
+  Controls whether the engine evaluates Revoke authorizations during permission checks. Accepted values:
+
+  - `always` — Always check revoke authorizations. Equivalent to the pre-7.5 behavior. **Strongly discouraged** for high-cardinality resources.
+  - `never` — Never check revoke authorizations. Best performance. Effectively disables the use of revoke authorizations. **Strongly recommended.**
+  - `auto` — Check for revoke authorizations only if at least one exists for the current user or their groups. Adds one extra query per command to determine this.
+
+  In Spring Boot: `camunda.bpm.authorization.authorization-check-revokes`.
+</ParamField>
+
+<ParamField path="tenantCheckEnabled" type="boolean" default="true">
+  Ensures that authenticated users can only access data belonging to their tenants. In Spring Boot: `camunda.bpm.authorization.tenant-check-enabled`.
+</ParamField>
+
+In `application.yml`:
+
+```yaml
+camunda:
+  bpm:
+    authorization:
+      enabled: true
+      enabled-for-custom-code: false
+      authorization-check-revokes: never
+      tenant-check-enabled: true
+```
+
+## Java API Examples
+
+### Granting Permissions to a User
+
+The following example grants a user Read access to a specific filter:
+
+```java
+AuthorizationService authorizationService = processEngine.getAuthorizationService();
+
+Authorization auth = authorizationService.createNewAuthorization(AUTH_TYPE_GRANT);
+auth.setUserId("john");
+auth.setResource("filter");
+auth.setResourceId("2313");
+auth.addPermission(Permissions.READ);
+
+authorizationService.saveAuthorization(auth);
+```
+
+### Restricting Process Instantiation
+
+To allow only a specific user to start a particular process, you need two authorizations — one on the process definition and one on the process instance resource:
+
+```java
+Authorization authProcessDefinition = authorizationService.createNewAuthorization(AUTH_TYPE_GRANT);
+Authorization authProcessInstance    = authorizationService.createNewAuthorization(AUTH_TYPE_GRANT);
+
+authProcessDefinition.setUserId("johnny");
+authProcessInstance.setUserId("johnny");
+
+authProcessDefinition.setResource(Resources.PROCESS_DEFINITION);
+// The resource ID for a process definition is the process definition key
+authProcessDefinition.setResourceId("invoice");
+authProcessDefinition.addPermission(Permissions.CREATE_INSTANCE);
+
+authProcessInstance.setResource(Resources.PROCESS_INSTANCE);
+// Wildcard ID because the instance does not exist yet
+authProcessInstance.setResourceId("*");
+authProcessInstance.addPermission(Permissions.CREATE);
+
+authorizationService.saveAuthorization(authProcessDefinition);
+authorizationService.saveAuthorization(authProcessInstance);
+```
+
+## Administrator Setup
+
+ASEE Flow has no built-in administrator role. An administrator is simply a user (or group) that has been granted **All** permissions on all resources.
+
+### The `camunda-admin` Group
+
+When the ASEE Flow web application starts for the first time with no users in the database, it walks you through an initial setup wizard. The wizard creates a `camunda-admin` group and grants it all permissions on all resources.
+
+<Note>
+  If you use LDAP as your identity provider, the `camunda-admin` group is not created automatically because LDAP is accessed in read-only mode. Use the Administrator Authorization Plugin instead.
+</Note>
+
+### Administrator Authorization Plugin
+
+For LDAP deployments or other scenarios where you need to bootstrap administrator access programmatically, use the Administrator Authorization Plugin. Configure it in `bpm-platform.xml` or `processes.xml`:
+
+```xml
+<process-engine name="default">
+  <!-- ... -->
+  <plugins>
+    <plugin>
+      <class>org.camunda.bpm.engine.impl.plugin.AdministratorAuthorizationPlugin</class>
+      <properties>
+        <property name="administratorUserName">admin</property>
+      </properties>
+    </plugin>
+  </plugins>
+</process-engine>
+```
+
+Every time the process engine starts, the plugin grants all permissions on all resources to the configured user or group.
+
+| Property | Description |
+|---|---|
+| `administratorUserName` | Username to receive administrator authorizations on all resources. |
+| `administratorGroupName` | Group name to receive administrator authorizations on all resources. |
+
+<Tip>
+  You do not need to configure every LDAP user who should be an administrator. Configure a single initial administrator user, log in to the Admin web app, and create additional authorizations using the UI.
+</Tip>
+
+## Performance Considerations
+
+Authorization checks are calculated by the database using joins and subqueries, which is efficient for **Grant** authorizations. The engine joins the authorization table directly with the resource table (for example, the task table), so the query scales well.
+
+**Revoke** authorization checks are fundamentally more expensive because the engine must evaluate a precedence hierarchy using nested SQL `CASE` statements. This construct:
+
+- Scales linearly with the number of rows in the resource table — doubling the number of tasks doubles query time.
+- Performs extremely poorly on PostgreSQL and DB2.
+
+For these reasons, always set `authorizationCheckRevokes: never` unless you have a specific requirement for revoke-based access control and have validated the performance on your database.

@@ -1,0 +1,98 @@
+---
+title: "ASEE Flow Architecture: Embedded, Shared, and Remote"
+sidebarTitle: "Architecture"
+description: "Learn how ASEE Flow deploys as an embedded library, a shared service, or a remote server—and how clustering and multi-tenancy work in production."
+---
+
+ASEE Flow is a Java-based framework whose process engine is designed to be highly flexible in how you deploy it. You can embed the engine directly inside your application, run it as a shared service inside a container, or expose it as a standalone server that any networked application can reach over REST. Clustering and multi-tenancy support extend these topologies to production-grade, multi-node and multi-client scenarios.
+
+## Process Engine Architecture
+
+The process engine itself is built from four main layers that work together to execute BPMN 2.0 processes, CMMN 1.1 cases, and DMN 1.3 decisions.
+
+<CardGroup cols={2}>
+  <Card title="Process Engine Public API" icon="code">
+    A service-oriented Java API that exposes the engine's capabilities through individual service objects (`RepositoryService`, `RuntimeService`, `TaskService`, and others). All threads entering the engine pass through a command interceptor that sets up the thread context, including transaction boundaries.
+  </Card>
+  <Card title="BPMN 2.0 Core Engine" icon="gear">
+    A lightweight execution engine built on a Process Virtual Machine (PVM). It includes a BPMN 2.0 XML parser that transforms process definitions into Java objects and a complete set of BPMN behavior implementations for constructs like gateways and service tasks.
+  </Card>
+  <Card title="Job Executor" icon="clock">
+    An asynchronous background worker responsible for processing timers, asynchronous continuations, and other deferred work items generated during process execution.
+  </Card>
+  <Card title="Persistence Layer" icon="database">
+    Stores and retrieves process instance state in a relational database using the MyBatis object-relational mapping framework. All state is written to the shared database on every transaction, enabling stateless clustering.
+  </Card>
+</CardGroup>
+
+## Deployment Topologies
+
+ASEE Flow supports three primary deployment models. Choose the one that fits your application architecture.
+
+<Tabs>
+  <Tab title="Embedded Process Engine">
+    In the embedded topology, you add the process engine as a library dependency inside your custom Java application. The engine starts and stops with your application lifecycle.
+
+    **Key characteristics:**
+    - The engine runs inside your application's JVM process.
+    - You can run multiple embedded engines across different applications that all connect to a single shared database.
+    - This model is well suited for microservice architectures where each service owns its process definitions.
+
+    <Tip>
+      The embedded model is the simplest to get started with and gives you full control over the engine's configuration and lifecycle through your application's startup code.
+    </Tip>
+  </Tab>
+  <Tab title="Shared Container-Managed">
+    In this topology, the process engine runs inside a runtime container such as a Servlet container or application server. The engine is provided as a container service and shared by all applications deployed to that container.
+
+    **Key characteristics:**
+    - Similar in concept to a JMS message queue: one shared infrastructure resource consumed by multiple applications.
+    - The engine tracks which process definitions belong to which application and routes execution accordingly.
+    - There is a one-to-one mapping between process deployments and the applications that deployed them.
+  </Tab>
+  <Tab title="Standalone Remote Server">
+    In the standalone topology, the process engine runs as an independent network service. Remote applications communicate with it through the built-in REST API.
+
+    **Key characteristics:**
+    - Any application on the network can interact with the engine, regardless of programming language or runtime.
+    - The REST API is the primary integration point; custom connectors over SOAP or JMS are also possible but require user implementation.
+    - Well suited for polyglot environments or when you want a centrally managed process engine separated from your business applications.
+  </Tab>
+</Tabs>
+
+## Clustering Model
+
+To achieve horizontal scalability or failover resilience, you can deploy the process engine on multiple nodes in a cluster. Every engine instance in the cluster connects to the same shared relational database.
+
+**How it works:**
+
+- Each engine instance is completely stateless between transactions. At the end of every transaction, the full process instance state is flushed to the shared database.
+- Because no session state is maintained across transactions, subsequent requests for the same process instance can be routed to any node in the cluster.
+- There is no architectural difference between a scale-out cluster and a failover cluster—the same stateless model serves both purposes.
+
+<Note>
+  ASEE Flow does not provide built-in load balancing or session replication. Load balancing must be provided by an external system. If users log in to the web applications in a clustered setup, configure either **sticky sessions** in your load balancer or **session sharing** in your application server to avoid repeated login prompts.
+</Note>
+
+### Job Executor in a Cluster
+
+The Job Executor runs on every cluster node, so there is no single point of failure for background job processing. The job executor supports both homogeneous clusters (all nodes run the same process applications) and heterogeneous clusters (nodes run different sets of process applications).
+
+## Multi-Tenancy
+
+When you need to serve multiple independent parties from a single ASEE Flow installation, the engine supports two multi-tenancy models:
+
+<CardGroup cols={2}>
+  <Card title="Table-Level Separation" icon="server">
+    Store data for different tenants in separate database schemas or entirely separate databases. This provides the strongest data isolation at the cost of more operational overhead.
+  </Card>
+  <Card title="Row-Level Separation" icon="table">
+    Store all tenants' data in the same schema, distinguished by a tenant marker column on each row. This is simpler to operate and still allows the API to filter data per tenant.
+  </Card>
+</CardGroup>
+
+ASEE Flow's APIs provide access to processes and related data scoped to each individual tenant, regardless of which separation model you choose.
+
+## Web Application Architecture
+
+The ASEE Flow web applications (Tasklist, Cockpit, Admin) are built on a RESTful architecture. They use a JAX-RS-based REST API on the server side and AngularJS, RequireJS, jQuery, and Twitter Bootstrap on the client side.

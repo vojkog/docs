@@ -1,0 +1,156 @@
+---
+title: "Tasklist: Claim and Complete Human Tasks in ASEE Flow"
+sidebarTitle: "Tasklist"
+description: "Manage human tasks in ASEE Flow: create filters, claim and complete tasks, set due dates, add comments, and configure user and group assignments."
+---
+
+Tasklist is the ASEE Flow web application for working on human tasks. It shows you the tasks that need your attention, provides embedded forms for completing them, and lets you manage assignments, due dates, and comments. Open Tasklist at [http://localhost:8080/camunda/app/tasklist](http://localhost:8080/camunda/app/tasklist).
+
+---
+
+## Dashboard
+
+The dashboard is divided into three main areas: the **filter list** on the left, the **filter results** in the center, and the **task view** on the right. You can toggle which sections are visible using the view buttons at the top, or click the expand button to focus entirely on the task view.
+
+### Starting a Process
+
+To start a process instance from Tasklist, click **Start process** in the header menu and select a process definition from the list. If you have defined a start form for your process, it appears immediately. Otherwise, Tasklist displays a generic form where you can add initial process variables before clicking **Start**.
+
+<Note>
+  If no process definitions appear in the list, verify that your process application is deployed correctly and that you have `READ` and `CREATE_INSTANCE` permissions on the process definition and `CREATE` permission on process instances.
+</Note>
+
+### Creating a Standalone Task
+
+Click the **Create task** button to create a task that is not tied to a process instance. Enter a name, assignee, and optional description, then click **Save**. The standalone task appears in the filter results and can be worked on and completed. When completed, the task data is flushed to the database and the task disappears from the list.
+
+---
+
+## Filters
+
+Filters define which tasks are shown in the filter results panel. Each filter specifies selection criteria, display variables, permissions, and sort order.
+
+### Creating a Filter
+
+Click **Create a Filter** and configure the following sections:
+
+<CardGroup cols={2}>
+  <Card title="General" icon="sliders">
+    Set the filter name, description, color, and display priority. Enable **Auto-Refresh** (default: every 10 seconds) to keep the results current.
+  </Card>
+  <Card title="Permissions" icon="lock">
+    Control which users or groups can see the filter. Select **Accessible by all users** for a globally visible filter, or assign `READ` permission to specific users and groups.
+  </Card>
+  <Card title="Criteria" icon="filter">
+    Define which tasks to include. Combine criteria from categories such as Assignee, Candidate Groups, Process Definition, Task Priority, Due dates, and more. Keys marked with `*` accept JUEL expressions.
+  </Card>
+  <Card title="Variables" icon="table">
+    Choose which process variables appear as columns in the filter results. Provide the variable's coded name and a human-readable label.
+  </Card>
+</CardGroup>
+
+### Filter Expressions
+
+Several filter criteria accept [JUEL](http://juel.sourceforge.net/) expressions as values. For time-based criteria, the `dateTime` helper returns a [Joda-Time](http://www.joda.org/joda-time/) `DateTime` object.
+
+<Note type="warning">
+  Filter expressions can execute arbitrary code during query evaluation. Only grant filter creation rights to trusted users. You can disable expression evaluation in the process engine configuration.
+</Note>
+
+### Common Filter Recipes
+
+| Filter name | Criterion Key | Criterion Value |
+|---|---|---|
+| All my tasks | Assignee | `${ currentUser() }` |
+| All my group tasks | Candidate Groups | `${ currentUserGroups() }` |
+| Unclaimed group tasks | Candidate Groups + Unassigned | group name + N/A |
+| Overdue tasks | Due Before | `${ now() }` |
+| Tasks due today | Due After + Due Before | `${ dateTime().withTimeAtStartOfDay() }` + `${ dateTime().withTimeAtStartOfDay().plusDays(1).minusSeconds(1) }` |
+| Tasks due within 2 days | Due After + Due Before | `${ now() }` + `${ dateTime().plusDays(2) }` |
+| Follow-up tasks | Follow Up Before | `${ now() }` |
+| Tasks with priority 10 | Priority | `10` |
+
+---
+
+## Working with Tasks
+
+### Selecting a Task
+
+After choosing a filter in the left panel, the filter results display all matching tasks sorted by the selected criteria (default: creation date). Click a column header to change the sort direction. Use the **+** button to add secondary sort properties, including variable values (for example, to sort invoices by amount).
+
+### Searching Within Filter Results
+
+Click in the search box above the filter results to add search pills. Available parameters include task name, assignee, process instance ID, tenant ID, and process variables. String variable searches support `like` matching; use the `IN` operator for Tenant ID and Process instance ID to supply a comma-separated list of values.
+
+For variable searches, wrap string values that look numeric or boolean in single quotes (e.g., `'93288'`). Use the case-sensitivity checkboxes that appear for variable searches to control whether the match is case-sensitive for both the variable name and its value.
+
+### Task View: Key Operations
+
+Once you select a task, the task view panel on the right provides the following actions:
+
+<Steps>
+  <Step title="Claim the task">
+    Click **Claim** to assign the task to yourself. A task must be assigned to you before you can submit its form.
+  </Step>
+  <Step title="Reassign or unclaim">
+    Click the assignee's name to type a different user ID. Click the **×** button next to the username to unclaim the task. Click **Add Groups** to assign to a candidate group instead.
+  </Step>
+  <Step title="Set a due date">
+    Click **Set due date** and pick a date (and optional time) from the calendar. The due date is visible to all users who have access to this task.
+  </Step>
+  <Step title="Set a follow-up date">
+    Click **Set follow-up date** to add a personal reminder date. Follow-up dates can also be used in filter criteria.
+  </Step>
+  <Step title="Add a comment">
+    Click **Add Comment** to write a note visible to all users in the task history tab.
+  </Step>
+  <Step title="Complete the task">
+    Fill in the embedded task form in the **Form** tab and click **Complete**. The task is marked complete, the process continues, and the task disappears from the list.
+  </Step>
+</Steps>
+
+### Task Detail Tabs
+
+<Tabs>
+  <Tab title="Form">
+    Displays the embedded, generated, or generic task form. This is where you fill in data and click **Complete** to advance the process.
+  </Tab>
+  <Tab title="History">
+    Shows the full audit trail for this task: assignment changes, due date and follow-up date updates, claim and unclaim events, and all comments.
+  </Tab>
+  <Tab title="Diagram">
+    Renders the BPMN process diagram with the current user task highlighted so you can see exactly where in the process execution is waiting.
+  </Tab>
+  <Tab title="Description">
+    Displays the user task description defined in the BPMN model.
+  </Tab>
+</Tabs>
+
+---
+
+## User and Group Assignment
+
+For users to find the tasks they should work on, two things must be correct: the initial assignment in the BPMN process, and the filters configured in Tasklist.
+
+### How Assignment Works
+
+1. **Initial Assignment** — when the process engine creates a user task, it assigns the task according to the `assignee`, `candidateUsers`, or `candidateGroups` attributes defined in the BPMN (or CMMN) model.
+2. **Filters** — users create or use filters that query for tasks matching their user ID or group memberships.
+3. **Claiming** — if a task is assigned to a candidate group (not a specific user), any group member must claim the task before completing it. Claiming sets the `assignee` field to the claiming user's ID.
+
+### Claiming a Task
+
+A user can only submit a task form if the task is directly assigned to them. To claim an unassigned or group-assigned task:
+
+1. Open the task in the task view.
+2. Click **Claim** at the top of the task view section.
+
+The task's assignee is set to your user ID and the task becomes exclusively yours to complete.
+
+<Tip>
+  To release a claimed task back to the group, click the **×** next to your username in the task view to unclaim it.
+</Tip>
+
+### Configuring Assignment in BPMN
+
+You configure initial assignment directly on the User Task element in ASEE Flow Modeler using the **Assignee**, **Candidate Users**, and **Candidate Groups** fields in the properties panel. These fields accept static values or expressions.

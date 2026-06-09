@@ -1,0 +1,72 @@
+---
+title: "ASEE Flow: Workflow & Process Automation Platform"
+sidebarTitle: "Home"
+description: "ASEE Flow is a Java-based framework for BPMN 2.0 workflow automation, DMN decision management, and CMMN case management. Model, execute, and monitor your business processes."
+---
+
+ASEE Flow is a powerful workflow and process automation platform that lets you design, execute, and monitor business processes using industry-standard notations. Whether you're automating complex multi-step workflows, evaluating business rules with decision tables, or managing adaptive case work, ASEE Flow gives you the engine and tooling to get it done.
+
+<CardGroup cols={2}>
+  <Card title="Quick Start" icon="rocket" href="/quickstart">
+    Set up ASEE Flow and run your first process in minutes
+  </Card>
+  <Card title="Installation" icon="download" href="/installation/overview">
+    Install via Docker, Spring Boot, or application server
+  </Card>
+  <Card title="Process Engine API" icon="code" href="/engine/process-engine-api">
+    Interact with processes using the Java or REST API
+  </Card>
+  <Card title="REST API Reference" icon="plug" href="/reference/rest/overview">
+    Full reference for all REST API endpoints
+  </Card>
+</CardGroup>
+
+## What You Can Do with ASEE Flow
+
+ASEE Flow supports three complementary standards for business automation:
+
+<CardGroup cols={3}>
+  <Card title="BPMN 2.0" icon="diagram-project" href="/concepts/bpmn-overview">
+    Model and execute workflows with industry-standard Business Process Model and Notation
+  </Card>
+  <Card title="DMN 1.3" icon="table" href="/concepts/dmn-overview">
+    Automate business decisions using Decision Model and Notation tables
+  </Card>
+  <Card title="CMMN 1.1" icon="folder-open" href="/concepts/cmmn-overview">
+    Manage adaptive, knowledge-intensive cases with Case Management Model and Notation
+  </Card>
+</CardGroup>
+
+## Get Started in 4 Steps
+
+<Steps>
+  <Step title="Install ASEE Flow">
+    Pull the Docker image or add the Spring Boot starter to your project. See the [Installation Guide](/installation/overview) for all options.
+  </Step>
+  <Step title="Model Your Process">
+    Use the [Camunda Modeler](/modeler/overview) to design a BPMN process diagram, or write your BPMN XML directly.
+  </Step>
+  <Step title="Deploy and Execute">
+    Deploy your process to the engine via the [REST API](/reference/rest/process-definition) or [Java API](/engine/process-engine-api), then start process instances.
+  </Step>
+  <Step title="Monitor and Operate">
+    Use [Cockpit](/webapps/cockpit) to monitor running instances, inspect state, and handle failures in real time.
+  </Step>
+</Steps>
+
+## Key Features
+
+<CardGroup cols={2}>
+  <Card title="External Task Client" icon="arrow-right-arrow-left" href="/engine/external-tasks">
+    Implement service tasks in any language using the External Task pattern over HTTP
+  </Card>
+  <Card title="Spring Boot Integration" icon="leaf" href="/integrations/spring-boot">
+    Embed ASEE Flow in your Spring Boot app with auto-configuration starters
+  </Card>
+  <Card title="Cockpit" icon="gauge" href="/webapps/cockpit">
+    Monitor process instances, inspect variables, and repair broken workflows
+  </Card>
+  <Card title="Tasklist" icon="list-check" href="/webapps/tasklist">
+    Human task management with forms, filters, and user assignment
+  </Card>
+</CardGroup>

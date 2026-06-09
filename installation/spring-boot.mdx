@@ -1,0 +1,186 @@
+---
+title: "Embed ASEE Flow Process Engine in a Spring Boot Application"
+sidebarTitle: "Spring Boot"
+description: "Add the ASEE Flow Spring Boot starter to pom.xml, configure the engine via application.yaml, and choose the engine, REST API, or web app starter."
+---
+
+The ASEE Flow Spring Boot integration lets you embed the process engine directly inside your own Spring Boot application. Spring Boot starters handle all the auto-configuration — you add a dependency to your `pom.xml` or `build.gradle`, and the engine, REST API, or web applications start up automatically with your application.
+
+<Note>
+  The ASEE Flow Spring Boot starter requires **Java 17** or later. The supported deployment scenario is an executable JAR with an embedded Tomcat server and one embedded process engine.
+</Note>
+
+If you are new to Spring Boot, read the [Spring Boot getting started guide](https://docs.spring.io/spring-boot/docs/current/reference/htmlsingle/#getting-started) or bootstrap a new project using the [Camunda 7 Initializr](https://start.camunda.com/).
+
+## Choosing a Starter
+
+ASEE Flow provides three Spring Boot starters. Add only the ones you need:
+
+| Starter | What it enables | Artifact ID |
+|---|---|---|
+| **Engine** | The process engine only — no REST API, no web apps | `camunda-bpm-spring-boot-starter` |
+| **REST API** | The process engine plus the full REST API at `/engine-rest` | `camunda-bpm-spring-boot-starter-rest` |
+| **Web Apps** | The process engine plus Cockpit, Tasklist, and Admin at `/camunda/app/` | `camunda-bpm-spring-boot-starter-webapp` |
+
+Add only the starter that matches what you need — each one builds on the engine starter, so the REST and web app starters both include the core engine automatically.
+
+## Adding the Dependency
+
+<Tabs>
+  <Tab title="Maven — Engine only">
+    Add the core engine starter to your `pom.xml`:
+
+    ```xml pom.xml
+    <dependency>
+      <groupId>org.camunda.bpm.springboot</groupId>
+      <artifactId>camunda-bpm-spring-boot-starter</artifactId>
+      <version>7.22.0</version>
+    </dependency>
+    ```
+  </Tab>
+  <Tab title="Maven — Engine + REST API">
+    Add the REST starter to expose the full REST API at `http://localhost:8080/engine-rest`:
+
+    ```xml pom.xml
+    <dependency>
+      <groupId>org.camunda.bpm.springboot</groupId>
+      <artifactId>camunda-bpm-spring-boot-starter-rest</artifactId>
+      <version>7.22.0</version>
+    </dependency>
+    ```
+  </Tab>
+  <Tab title="Maven — Engine + Web Apps">
+    Add the webapp starter to include Cockpit, Tasklist, and Admin:
+
+    ```xml pom.xml
+    <dependency>
+      <groupId>org.camunda.bpm.springboot</groupId>
+      <artifactId>camunda-bpm-spring-boot-starter-webapp</artifactId>
+      <version>7.22.0</version>
+    </dependency>
+    ```
+  </Tab>
+</Tabs>
+
+<Note>
+  Replace `7.22.0` with the version of ASEE Flow you are targeting. Each minor release of ASEE Flow aligns with a corresponding Spring Boot Starter version.
+</Note>
+
+## Enterprise Edition Web Apps
+
+To use the Enterprise Edition web applications, replace the community webapp starter with the `webapp-ee` variant:
+
+```xml pom.xml
+<dependency>
+  <groupId>org.camunda.bpm.springboot</groupId>
+  <artifactId>camunda-bpm-spring-boot-starter-webapp-ee</artifactId>
+  <version>7.22.0-ee</version>
+</dependency>
+```
+
+Note the `-ee` suffix on both the artifact ID and the version string.
+
+## Minimal application.yaml Configuration
+
+The starters apply sensible defaults automatically. For a working development setup, the only required configuration is a data source and an initial admin user. Add the following to your `src/main/resources/application.yaml`:
+
+```yaml application.yaml
+spring:
+  datasource:
+    url: jdbc:h2:mem:camunda;DB_CLOSE_DELAY=-1;DB_CLOSE_ON_EXIT=FALSE
+    driver-class-name: org.h2.Driver
+    username: sa
+    password: ""
+
+camunda:
+  bpm:
+    admin-user:
+      id: admin
+      password: admin
+      firstName: Admin
+    filter:
+      create: All tasks
+```
+
+<Warning>
+  The in-memory H2 database shown above is suitable for development only. All data is lost when the application stops. For production, connect to a supported standalone database such as PostgreSQL or SQL Server.
+</Warning>
+
+## Connecting to a Production Database
+
+Replace the `spring.datasource` block with the connection details for your database. For example, to use PostgreSQL:
+
+```yaml application.yaml
+spring:
+  datasource:
+    url: jdbc:postgresql://localhost:5432/camunda
+    driver-class-name: org.postgresql.Driver
+    username: camunda
+    password: camunda
+```
+
+Make sure you add the appropriate JDBC driver to your project dependencies. For PostgreSQL:
+
+```xml pom.xml
+<dependency>
+  <groupId>org.postgresql</groupId>
+  <artifactId>postgresql</artifactId>
+  <scope>runtime</scope>
+</dependency>
+```
+
+## Key Engine Configuration Properties
+
+The starter exposes engine settings under the `camunda.bpm` prefix in `application.yaml`. The most commonly used properties are:
+
+```yaml application.yaml
+camunda:
+  bpm:
+    process-engine-name: default
+    history-level: FULL
+    auto-deployment-enabled: true
+    admin-user:
+      id: admin
+      password: admin
+      firstName: Admin
+    filter:
+      create: All tasks
+```
+
+| Property | Description | Default |
+|---|---|---|
+| `camunda.bpm.process-engine-name` | Name of the process engine | Camunda default |
+| `camunda.bpm.history-level` | History level: `NONE`, `ACTIVITY`, `AUDIT`, `FULL` | `FULL` |
+| `camunda.bpm.auto-deployment-enabled` | Automatically deploy BPMN, CMMN, and DMN files from the classpath | `true` |
+| `camunda.bpm.admin-user.id` | Username of the initial admin user created on first start | — |
+| `camunda.bpm.admin-user.password` | Password of the initial admin user | — |
+| `camunda.bpm.filter.create` | Name of a default task filter to create on first start | — |
+
+## REST API Path
+
+When you use `camunda-bpm-spring-boot-starter-rest`, the REST API is available at `http://localhost:8080/engine-rest` by default. To change the path, set the following Spring property:
+
+```yaml application.yaml
+spring:
+  jersey:
+    application-path: /my-api-path
+```
+
+## Web Application Path
+
+When you use `camunda-bpm-spring-boot-starter-webapp`, the web applications are available at `http://localhost:8080/camunda/app/` by default. To change the base path:
+
+```yaml application.yaml
+camunda:
+  bpm:
+    webapp:
+      application-path: /my/application/path
+```
+
+## Auto-Deploying BPMN Files
+
+With `auto-deployment-enabled: true` (the default), ASEE Flow scans the classpath on startup and deploys all BPMN 2.0, CMMN 1.1, and DMN 1.3 resources it finds. Place your process files under `src/main/resources/` and they will be deployed automatically each time the application starts.
+
+<Tip>
+  If you use the `SpringBootProcessApplication` approach for more fine-grained deployment control, auto-deployment is disabled automatically and you manage deployments yourself. See the [Spring Boot integration guide](/integrations/spring-boot) for details.
+</Tip>

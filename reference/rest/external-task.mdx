@@ -1,0 +1,376 @@
+---
+title: "REST API: Fetch, Complete, and Manage External Tasks"
+sidebarTitle: "External Tasks"
+description: "REST endpoints for fetching and locking external tasks, completing work, reporting failures or BPMN errors, extending lock duration, and unlocking tasks."
+---
+
+External tasks let workers outside the process engine poll for work, complete it independently, and signal the engine to continue. The pattern works across language and technology boundaries: any HTTP client can participate. This page documents the core REST endpoints. All paths are relative to `/engine-rest`.
+
+## Fetch and Lock External Tasks
+
+Atomically fetch a batch of external tasks and lock them for a specific worker. Locked tasks are invisible to other workers until the lock expires.
+
+```
+POST /external-task/fetchAndLock
+```
+
+**Request body:**
+
+```json
+{
+  "workerId": "address-validation-worker",
+  "maxTasks": 10,
+  "usePriority": true,
+  "asyncResponseTimeout": 29000,
+  "topics": [
+    {
+      "topicName": "AddressValidation",
+      "lockDuration": 60000,
+      "variables": ["address", "customerId"]
+    },
+    {
+      "topicName": "ShipmentScheduling",
+      "lockDuration": 120000
+    }
+  ]
+}
+```
+
+<ParamField body="workerId" type="string" required>
+  Unique identifier for this worker. Used to validate ownership on subsequent complete/fail calls.
+</ParamField>
+
+<ParamField body="maxTasks" type="integer" required>
+  Maximum number of tasks to fetch across all topics.
+</ParamField>
+
+<ParamField body="usePriority" type="boolean">
+  When `true`, return tasks ordered by priority descending. Defaults to `false`.
+</ParamField>
+
+<ParamField body="asyncResponseTimeout" type="integer">
+  Long-polling timeout in milliseconds. The server holds the request open until tasks become available or the timeout elapses. Reduces polling frequency significantly.
+</ParamField>
+
+<ParamField body="topics" type="array" required>
+  List of topic subscription objects.
+</ParamField>
+
+<ParamField body="topics[].topicName" type="string" required>
+  The topic name to subscribe to, matching the `camunda:topic` attribute in the BPMN.
+</ParamField>
+
+<ParamField body="topics[].lockDuration" type="integer" required>
+  Lock duration in milliseconds. Set this to be longer than the expected work duration.
+</ParamField>
+
+<ParamField body="topics[].variables" type="array">
+  List of variable names to fetch along with the task. Omit to fetch all variables.
+</ParamField>
+
+<ParamField body="topics[].deserializeValues" type="boolean">
+  When `false`, return Object variables in their serialised form.
+</ParamField>
+
+**Response `200`:**
+
+```json
+[
+  {
+    "id": "anExternalTaskId",
+    "topicName": "AddressValidation",
+    "workerId": "address-validation-worker",
+    "lockExpirationTime": "2024-01-15T10:01:00.000+0000",
+    "processInstanceId": "anInstanceId",
+    "executionId": "anExecutionId",
+    "activityId": "validateAddress",
+    "processDefinitionKey": "invoice",
+    "processDefinitionId": "invoice:1:abc123",
+    "retries": 3,
+    "priority": 50,
+    "tenantId": null,
+    "variables": {
+      "address": {
+        "type": "String",
+        "value": "12 Main St, Springfield",
+        "valueInfo": {}
+      }
+    }
+  }
+]
+```
+
+<Note>
+Long polling (`asyncResponseTimeout`) significantly reduces HTTP request overhead. The server suspends the request until tasks arrive or the timeout elapses, rather than returning an empty list immediately.
+</Note>
+
+## Complete an External Task
+
+Signal the engine that work is done for a locked task. Only the worker that holds the current lock can call this.
+
+```
+POST /external-task/{id}/complete
+```
+
+**Request body:**
+
+```json
+{
+  "workerId": "address-validation-worker",
+  "variables": {
+    "addressValid": {
+      "value": true,
+      "type": "Boolean"
+    },
+    "validatedAt": {
+      "value": "2024-01-15T10:00:45.000+0000",
+      "type": "String"
+    }
+  }
+}
+```
+
+<ParamField body="workerId" type="string" required>
+  Must match the worker that locked the task.
+</ParamField>
+
+<ParamField body="variables" type="object">
+  Process variables to set on completion, using the standard [variable format](/reference/rest/overview#variable-representation).
+</ParamField>
+
+<ParamField body="localVariables" type="object">
+  Variables to set locally on the task's execution scope only (not propagated to the process instance).
+</ParamField>
+
+**Response `204` — no body.**
+
+## Report a Failure
+
+When work cannot be completed successfully, report a failure with retry and timeout information. The engine creates an incident when `retries` reaches `0`.
+
+```
+POST /external-task/{id}/failure
+```
+
+**Request body:**
+
+```json
+{
+  "workerId": "address-validation-worker",
+  "errorMessage": "Address database not reachable",
+  "errorDetails": "java.net.ConnectException: Connection refused to db.address.internal:5432\n  at ...",
+  "retries": 2,
+  "retryTimeout": 600000
+}
+```
+
+<ParamField body="workerId" type="string" required>
+  Must match the worker that holds the lock.
+</ParamField>
+
+<ParamField body="errorMessage" type="string">
+  Short description of the failure. Maximum 666 characters. Visible when re-fetching the task.
+</ParamField>
+
+<ParamField body="errorDetails" type="string">
+  Full error description (e.g., a stack trace). No length limit. Retrieve separately via `GET /external-task/{id}/errorDetails`.
+</ParamField>
+
+<ParamField body="retries" type="integer" required>
+  Number of remaining retry attempts. Set to `0` to create an incident immediately.
+</ParamField>
+
+<ParamField body="retryTimeout" type="integer" required>
+  Milliseconds to wait before the task becomes fetchable again.
+</ParamField>
+
+**Response `204` — no body.**
+
+<Tip>
+Implement a retry backoff by decrementing the retry count and increasing `retryTimeout` on each failure:
+`retries = currentRetries - 1`, `retryTimeout = (4 - retries) * 60000`.
+</Tip>
+
+## Get External Task Error Details
+
+Retrieve the full error details stored by a previous `failure` report:
+
+```
+GET /external-task/{id}/errorDetails
+```
+
+**Response `200`** — plain text error details string.
+
+## Report a BPMN Error
+
+Propagate a BPMN error event from a worker to trigger an error boundary event on the service task:
+
+```
+POST /external-task/{id}/bpmnError
+```
+
+**Request body:**
+
+```json
+{
+  "workerId": "address-validation-worker",
+  "errorCode": "ADDRESS_NOT_FOUND",
+  "errorMessage": "The provided address could not be found in the registry.",
+  "variables": {
+    "invalidAddress": {
+      "value": "99 Nowhere Lane",
+      "type": "String"
+    }
+  }
+}
+```
+
+<ParamField body="workerId" type="string" required>
+  Must match the locking worker.
+</ParamField>
+
+<ParamField body="errorCode" type="string" required>
+  Identifies the BPMN error. Must match the `errorCode` on a boundary error event attached to the task; otherwise the activity ends without catching the error.
+</ParamField>
+
+<ParamField body="errorMessage" type="string">
+  Optional human-readable description passed to the catching boundary event.
+</ParamField>
+
+<ParamField body="variables" type="object">
+  Variables set on the execution when the error is caught.
+</ParamField>
+
+**Response `204` — no body.**
+
+## Extend a Lock
+
+Extend the lock duration for a task that is taking longer than originally estimated:
+
+```
+POST /external-task/{id}/extendLock
+```
+
+**Request body:**
+
+```json
+{
+  "workerId": "address-validation-worker",
+  "newDuration": 120000
+}
+```
+
+<ParamField body="workerId" type="string" required>
+  Must match the worker holding the current lock.
+</ParamField>
+
+<ParamField body="newDuration" type="integer" required>
+  New lock duration in milliseconds from the current time.
+</ParamField>
+
+**Response `204` — no body.**
+
+## Unlock an External Task
+
+Release a locked task immediately without completing or failing it. The task becomes available for other workers to fetch:
+
+```
+POST /external-task/{id}/unlock
+```
+
+No request body required.
+
+**Response `204` — no body.**
+
+## Query External Tasks
+
+Retrieve external tasks without locking them:
+
+```
+GET /external-task
+```
+
+<ParamField query="topicName" type="string">
+  Filter by topic name.
+</ParamField>
+
+<ParamField query="workerId" type="string">
+  Filter by the worker ID that currently holds the lock.
+</ParamField>
+
+<ParamField query="locked" type="boolean">
+  When `true`, return only locked tasks.
+</ParamField>
+
+<ParamField query="unlocked" type="boolean">
+  When `true`, return only unlocked tasks.
+</ParamField>
+
+<ParamField query="withRetriesLeft" type="boolean">
+  When `true`, return only tasks that still have retry attempts remaining.
+</ParamField>
+
+<ParamField query="noRetriesLeft" type="boolean">
+  When `true`, return only tasks with zero retries (those that have created an incident).
+</ParamField>
+
+<ParamField query="priorityHigherThanOrEquals" type="integer">
+  Return only tasks with this priority or higher.
+</ParamField>
+
+<ParamField query="sortBy" type="string">
+  `id`, `lockExpirationTime`, `processInstanceId`, `processDefinitionKey`, `topicName`, `priority`, `createTime`.
+</ParamField>
+
+**Response `200`:**
+
+```json
+[
+  {
+    "id": "anExternalTaskId",
+    "topicName": "AddressValidation",
+    "workerId": "address-validation-worker",
+    "lockExpirationTime": "2024-01-15T10:01:00.000+0000",
+    "retries": 3,
+    "suspended": false,
+    "priority": 50,
+    "processDefinitionKey": "invoice",
+    "processInstanceId": "anInstanceId",
+    "tenantId": null
+  }
+]
+```
+
+## Set Retries
+
+Reset the retry count for a task (for example, to resume a task that has zero retries and an active incident):
+
+```
+PUT /external-task/{id}/retries
+```
+
+**Request body:**
+
+```json
+{
+  "retries": 3
+}
+```
+
+**Response `204` — no body.**
+
+## Set Priority
+
+```
+PUT /external-task/{id}/priority
+```
+
+**Request body:**
+
+```json
+{
+  "priority": 100
+}
+```
+
+**Response `204` — no body.**

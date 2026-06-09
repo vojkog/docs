@@ -1,0 +1,333 @@
+---
+title: "Process History: Querying Audit Data in ASEE Flow"
+sidebarTitle: "History"
+description: "Configure history levels (NONE, ACTIVITY, AUDIT, FULL) and query historic process instances, activity executions, tasks, and variables with HistoryService."
+---
+
+ASEE Flow maintains a complete audit log of everything that happens during process execution. As the engine runs processes, it emits a stream of **History Events** — records that capture process instance start and end times, which activities were executed, how long each step took, which variables changed, and who performed which tasks. This audit log persists independently of the runtime state, so you can query historical data long after a process has completed.
+
+The `HistoryService` API is your primary interface for reading this audit data.
+
+---
+
+## How History Works
+
+The engine writes runtime state to the *runtime database* as process instances advance through wait states. In parallel, it emits a *history event stream* that is stored in a separate *history database*. The `HistoryService` queries this history database.
+
+Because the BPMN core engine never reads from the history database for process execution, the history subsystem is entirely optional. You can replace the default storage backend (`DbHistoryEventHandler`) with a custom implementation if you need to write history events to a different store.
+
+The amount of data written to the history database is controlled by the **history level** setting.
+
+---
+
+## History Levels
+
+<Tabs>
+  <Tab title="NONE">
+    No history events are emitted. Use this level when you have no audit requirements and want to minimize database writes.
+  </Tab>
+  <Tab title="ACTIVITY">
+    Records process and case instance lifecycle events (START, UPDATE, END, MIGRATE) and activity instance events. Task instance events (CREATE, UPDATE, COMPLETE, DELETE, MIGRATE) are also captured.
+  </Tab>
+  <Tab title="AUDIT">
+    Everything in `ACTIVITY`, plus variable instance lifecycle events (CREATE, UPDATE, DELETE, MIGRATE). The history backend stores only the **latest** value for each variable — intermediate values are not retained.
+
+    This is the **default level** when no explicit configuration is present.
+  </Tab>
+  <Tab title="FULL">
+    Everything in `AUDIT`, plus:
+    - Form property updates
+    - All intermediate variable value changes (full change history, not just latest value)
+    - User operation log entries (claim, delegate, reassign, etc.)
+    - Incident lifecycle (CREATE, DELETE, RESOLVE, MIGRATE)
+    - Job log entries (CREATE, FAILED, SUCCESSFUL, DELETED)
+    - DMN decision evaluations
+    - Batch start and end events
+    - Identity link changes (add, delete, assignee and owner set/changed)
+    - External task log entries (CREATED, DELETED, FAILED, SUCCESSFUL)
+
+    <Note>
+    ASEE Flow Cockpit works best with history level set to `FULL`. Lower levels disable certain history-related features in the web application.
+    </Note>
+  </Tab>
+  <Tab title="AUTO">
+    The engine reads the history level already stored in the database and applies it automatically. If none is found, it defaults to `AUDIT`. Use `AUTO` when running multiple engine nodes against the same database to keep their configurations in sync without manual coordination.
+  </Tab>
+</Tabs>
+
+---
+
+## Configuring the History Level
+
+Set the history level in your process engine configuration via Java:
+
+```java title="ProcessEngineConfiguration — set history level"
+ProcessEngine processEngine = ProcessEngineConfiguration
+  .createProcessEngineConfigurationFromResourceDefault()
+  .setHistory(ProcessEngineConfiguration.HISTORY_FULL)
+  .buildProcessEngine();
+```
+
+Or declare it in your deployment descriptor or Spring XML:
+
+```xml title="bpm-platform.xml / processes.xml — set history level"
+<property name="history">audit</property>
+```
+
+<Warning>
+When using the default database-backed history storage, the history level is persisted to the database on first use and **cannot be changed** without a database migration. Choose your level carefully before going to production.
+</Warning>
+
+---
+
+## History Entities
+
+The following entity types are available for querying. Unlike runtime data, these records remain in the database after process and case instances have finished:
+
+| Entity | Description |
+|--------|-------------|
+| `HistoricProcessInstances` | All current and past process instances with start time, end time, duration, and state. |
+| `HistoricVariableInstances` | Latest value of each variable in a process instance. |
+| `HistoricActivityInstances` | Individual execution records for each activity. |
+| `HistoricTaskInstances` | All current and past task instances, including completed and deleted tasks. |
+| `HistoricDetails` | Fine-grained change records — variable updates, form property updates. |
+| `HistoricIncidents` | All current and past incidents. |
+| `UserOperationLogEntry` | Audit trail of user-performed operations (claim, complete, delegate, etc.). |
+| `HistoricJobLog` | Job lifecycle records including failures and successful executions. |
+| `HistoricDecisionInstance` | DMN decision evaluations including input and output values. |
+| `HistoricBatch` | Current and past batch operations. |
+| `HistoricIdentityLinkLog` | Identity link changes on tasks (assignee set, candidate added/removed). |
+| `HistoricExternalTaskLog` | External task lifecycle records. |
+| `HistoricCaseInstances` | Current and past CMMN case instances. |
+| `HistoricCaseActivityInstances` | Individual execution records for each case activity. |
+
+### Process Instance States
+
+Every `HistoricProcessInstance` record carries one of these states:
+
+| State | Meaning |
+|-------|---------|
+| `ACTIVE` | Running normally |
+| `SUSPENDED` | Suspended via API or Cockpit |
+| `COMPLETED` | Ended through a normal End Event |
+| `EXTERNALLY_TERMINATED` | Cancelled via REST API or Cockpit |
+| `INTERNALLY_TERMINATED` | Cancelled by an internal terminating boundary event |
+
+---
+
+## Querying History
+
+All history queries follow the same fluent pattern: call a `create...Query()` factory method on `HistoryService`, chain filter and ordering methods, and conclude with `.list()`, `.listPage()`, or `.count()`.
+
+### Process Instances
+
+Get the ten slowest finished process instances for a given definition:
+
+```java title="HistoryService — slowest finished process instances"
+historyService.createHistoricProcessInstanceQuery()
+  .finished()
+  .processDefinitionId("XXX")
+  .orderByProcessInstanceDuration().desc()
+  .listPage(0, 10);
+```
+
+### Activity Instances
+
+Find the last completed service task execution for a given process definition:
+
+```java title="HistoryService — last completed service task"
+historyService.createHistoricActivityInstanceQuery()
+  .activityType("serviceTask")
+  .processDefinitionId("XXX")
+  .finished()
+  .orderByHistoricActivityInstanceEndTime().desc()
+  .listPage(0, 1);
+```
+
+### Variables
+
+Get all variable values from a finished process instance, ordered by name:
+
+```java title="HistoryService — variable instances for a process instance"
+historyService.createHistoricVariableInstanceQuery()
+  .processInstanceId("XXX")
+  .orderByVariableName().desc()
+  .list();
+```
+
+### Variable Change History (FULL level required)
+
+Retrieve all updates to variables in a specific process instance (returns a `HistoricVariableUpdate` per change):
+
+```java title="HistoryService — all variable updates in a process"
+historyService.createHistoricDetailQuery()
+  .variableUpdates()
+  .processInstanceId("123")
+  .orderByVariableName().asc()
+  .list();
+```
+
+Query variable updates scoped to a specific task (task-local variables only):
+
+```java title="HistoryService — variable updates on a task"
+historyService.createHistoricDetailQuery()
+  .variableUpdates()
+  .taskId("123")
+  .orderByVariableName().asc()
+  .list();
+```
+
+### Task Instances
+
+Get the ten longest-running completed tasks:
+
+```java title="HistoryService — slowest completed tasks"
+historyService.createHistoricTaskInstanceQuery()
+  .finished()
+  .orderByHistoricTaskInstanceDuration().desc()
+  .listPage(0, 10);
+```
+
+Find tasks that were deleted with an "invalid" reason and were assigned to a specific user:
+
+```java title="HistoryService — deleted tasks by reason and assignee"
+historyService.createHistoricTaskInstanceQuery()
+  .finished()
+  .taskDeleteReasonLike("%invalid%")
+  .taskAssignee("jonny")
+  .listPage(0, 10);
+```
+
+### Incidents, Operations, and Jobs
+
+<CodeGroup>
+
+```java title="Resolved incidents"
+historyService.createHistoricIncidentQuery()
+  .resolved()
+  .list();
+```
+
+```java title="User operations by a specific user"
+historyService.createUserOperationLogQuery()
+  .userId("jonny")
+  .listPage(0, 10);
+```
+
+```java title="Successful job log entries"
+historyService.createHistoricJobLogQuery()
+  .successLog()
+  .list();
+```
+
+</CodeGroup>
+
+### DMN Decision Instances
+
+Query all evaluations of a specific decision, including their inputs and outputs:
+
+```java title="HistoryService — decision evaluations with I/O"
+historyService.createHistoricDecisionInstanceQuery()
+  .decisionDefinitionKey("checkOrder")
+  .orderByEvaluationTime().asc()
+  .list();
+
+historyService.createHistoricDecisionInstanceQuery()
+  .processInstanceId("XXX")
+  .includeInputs()
+  .includeOutputs()
+  .list();
+```
+
+### External Task Log
+
+Query failed external task log entries:
+
+```java title="HistoryService — failed external task logs"
+historyService.createHistoricExternalTaskLogQuery()
+  .failureLog()
+  .list();
+```
+
+### Identity Links
+
+Find all identity link changes related to a specific user:
+
+```java title="HistoryService — identity link log by user"
+historyService.createHistoricIdentityLinkLogQuery()
+  .userId("demo")
+  .list();
+```
+
+---
+
+## History Reports
+
+The `HistoryService` also exposes reporting methods for analytics and cleanup planning.
+
+### Instance Duration Report
+
+Get the minimum, maximum, and average duration of completed process instances grouped by calendar period:
+
+```java title="HistoryService — instance duration by month"
+historyService.createHistoricProcessInstanceReport()
+  .duration(PeriodUnit.MONTH);
+```
+
+Narrow the report by start date or process definition:
+
+```java title="HistoryService — duration report for instances started before now"
+Calendar calendar = Calendar.getInstance();
+historyService.createHistoricProcessInstanceReport()
+  .startedBefore(calendar.getTime())
+  .duration(PeriodUnit.MONTH);
+```
+
+Supported period units are `MONTH` and `QUARTER`.
+
+### Task Report
+
+Count completed tasks grouped by task name or process definition key:
+
+```java title="HistoryService — task count by name"
+historyService.createHistoricTaskInstanceReport()
+  .countByTaskName();
+```
+
+Get the duration statistics of completed tasks by period:
+
+```java title="HistoryService — task duration by month"
+historyService.createHistoricTaskInstanceReport()
+  .duration(PeriodUnit.MONTH);
+```
+
+### Finished Instance Report
+
+Retrieve summary data to help tune history time-to-live settings — shows counts of finished and cleanable instances per definition:
+
+```java title="HistoryService — finished instance cleanup report"
+historyService.createHistoricFinishedProcessInstanceReport().list();
+historyService.createHistoricFinishedDecisionInstanceReport().list();
+historyService.createHistoricFinishedCaseInstanceReport().list();
+```
+
+---
+
+## Ordering History Events by Occurrence
+
+Use `orderPartiallyByOccurrence()` when you need to sort history events in the order they actually happened. Timestamps alone are unreliable in clustered environments because clocks across nodes may not be perfectly synchronized.
+
+The engine assigns monotonically increasing sequence numbers to history events so that causally related events can be ordered correctly. Note that events on concurrent parallel branches (for example, two branches after a parallel gateway) are only partially ordered — they cannot be meaningfully compared to each other.
+
+```java title="HistoryService — partial ordering by occurrence"
+List<HistoricActivityInstance> result = historyService
+  .createHistoricActivityInstanceQuery()
+  .processInstanceId("someProcessInstanceId")
+  .orderPartiallyByOccurrence()
+  .asc()
+  .list();
+```
+
+<Note>
+The returned list is only **partially sorted**. Events that are causally related (happens-before relationship at the BPMN level) are ordered correctly relative to each other. The ordering of unrelated concurrent events is arbitrary and not guaranteed.
+</Note>

@@ -1,0 +1,206 @@
+---
+title: "CMMN 1.1 Reference: Case Management with ASEE Flow"
+sidebarTitle: "CMMN Overview"
+description: "CMMN 1.1 in ASEE Flow: case definitions, plan items, sentries, entry and exit criteria, and the full case instance lifecycle managed via CaseService."
+---
+
+ASEE Flow implements CMMN 1.1 (Case Management Model and Notation) to support knowledge-intensive, event-driven processes where the flow cannot be fully pre-determined. Unlike BPMN processes, a CMMN case reacts dynamically to events and data conditions. You interact with cases through the `CaseService` API, which drives plan item lifecycle transitions and exposes current state.
+
+<Note>
+The CMMN editor is disabled by default in recent versions of the ASEE Flow Modeler. You can enable it through the modeler's feature flags. Once enabled, you author `.cmmn` files that are deployed alongside BPMN and DMN resources.
+</Note>
+
+## Case Definitions and the Case Plan Model
+
+A case definition contains a single top-level *case plan model*, which is the root container for all plan items. Every plan item inside it becomes an active runtime element when the case instance starts.
+
+```xml
+<definitions>
+  <case id="myCase" name="My Case">
+    <casePlanModel id="CasePlanModel_1">
+      <!-- plan items and plan item definitions go here -->
+    </casePlanModel>
+  </case>
+</definitions>
+```
+
+The `id` attribute on `case` is the *case definition key* used with `CaseService`:
+
+```java
+CaseInstance caseInstance = caseService.createCaseInstanceByKey("myCase");
+```
+
+## Plan Items and Plan Item Definitions
+
+CMMN distinguishes between *plan item definitions* (blueprints) and *plan items* (runtime instances of those blueprints). A single definition can be referenced by multiple plan items, allowing the same task configuration to appear more than once in a case at runtime:
+
+```xml
+<casePlanModel id="CasePlanModel_1">
+  <!-- Two runtime instances of the same human task definition -->
+  <planItem id="PlanItem_HumanTask_1" definitionRef="HumanTask_1" />
+  <planItem id="PlanItem_HumanTask_2" definitionRef="HumanTask_1" />
+
+  <humanTask id="HumanTask_1" camunda:assignee="kermit" />
+</casePlanModel>
+```
+
+<Note>
+A case plan model that contains plan item definitions but no plan items results in a case with no tasks at runtime. Plan items are required to create runtime instances.
+</Note>
+
+### Supported Plan Item Types
+
+<CardGroup cols={2}>
+  <Card title="Human Task" icon="user">
+    Assigned to a person. Creates a task instance in the task list when the plan item becomes active.
+  </Card>
+  <Card title="Process Task" icon="diagram-project">
+    Starts a BPMN process instance as a sub-process of the case.
+  </Card>
+  <Card title="Case Task" icon="folder-open">
+    Starts another CMMN case instance as a sub-case.
+  </Card>
+  <Card title="Decision Task" icon="table">
+    Evaluates a DMN decision table and maps its output to case variables.
+  </Card>
+  <Card title="Stage" icon="layer-group">
+    A container grouping multiple plan items. Has its own lifecycle and can hold nested stages.
+  </Card>
+  <Card title="Milestone" icon="flag">
+    A significant point in the case that occurs when its entry criteria are fulfilled.
+  </Card>
+</CardGroup>
+
+## Case Instance Lifecycle
+
+A case instance goes through the following states:
+
+| State        | Description                                                                                                        |
+|--------------|--------------------------------------------------------------------------------------------------------------------|
+| `active`     | Initial state when you create the instance via `CaseService`. All top-level plan items are created and become `available`. |
+| `completed`  | Reached automatically when all contained plan items are completed, terminated, or disabled. Can be triggered manually if no active tasks or stages remain and all required items are done. |
+| `terminated` | Triggered when the instance's exit criteria are fulfilled, or by explicit API call on an `active` instance.        |
+| `closed`     | Manually set via `caseService.closeCaseInstance(...)`. Removes the instance from the runtime database.             |
+
+## Task and Stage Lifecycle
+
+Each task or stage plan item follows this lifecycle:
+
+| State       | Description                                                                                                                                                    |
+|-------------|----------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `available` | Created when the parent stage becomes active.                                                                                                                  |
+| `enabled`   | Reached when all entry criteria are fulfilled, or immediately on becoming `available` when no entry criteria exist. If no manual activation rule applies, the item automatically transitions to `active` without pausing in `enabled`. |
+| `disabled`  | Set explicitly via `CaseService`. Prevents the item from blocking stage completion. Can be re-enabled.                                                         |
+| `active`    | Work is underway. For a human task, a task instance exists in the task list. For a stage, all nested plan items have been created.                              |
+| `completed` | Work finished (task done, or all nested items completed/terminated/disabled). Removed from the runtime database.                                               |
+| `terminated`| Exit criterion met, parent terminated, or manually terminated via `CaseService` on an `active` item. Removed from the runtime database.                        |
+
+### Lifecycle Example in Code
+
+```java
+// 1. Create the case instance — Task A and B become AVAILABLE then Task A becomes ENABLED
+CaseInstance instance = caseService.createCaseInstanceByKey("case");
+
+// 2. Manually start Task A (must be ENABLED first)
+caseService.manuallyStartCaseExecution(taskAExecutionId);
+
+// 3. Complete the human task — Task A reaches COMPLETED, triggers Task B's sentry
+taskService.complete(taskId);
+
+// 4. Task B is now ENABLED; start and complete it
+caseService.manuallyStartCaseExecution(taskBExecutionId);
+taskService.complete(taskBId);
+
+// 5. Both tasks COMPLETED → case becomes COMPLETED
+// 6. Close the case instance
+caseService.closeCaseInstance(instance.getId());
+```
+
+Inspect the current lifecycle state of any plan item via `CaseExecutionQuery`:
+
+```java
+CaseExecution caseExecution = caseService
+  .createCaseExecutionQuery()
+  .activityId("taskA")
+  .singleResult();
+
+boolean isActive    = caseExecution.isActive();
+boolean isAvailable = caseExecution.isAvailable();
+boolean isCompleted = caseExecution.isCompleted();
+```
+
+## Milestone Lifecycle
+
+Milestones have a simpler lifecycle with three states:
+
+| State       | Description                                                                                               |
+|-------------|-----------------------------------------------------------------------------------------------------------|
+| `available` | Created when the parent stage becomes active.                                                             |
+| `completed` | Occurs automatically when all entry criteria of the milestone are fulfilled (the `occur` transition).     |
+| `terminated`| Manually terminated via `CaseService` while in `available` state. Removed from the runtime database.     |
+
+## Entry and Exit Criteria
+
+Entry and exit criteria control automatic state transitions driven by events or conditions. They are always defined on individual plan items, not on plan item definitions.
+
+**Entry criterion:** When fulfilled, the plan item transitions from `AVAILABLE` to `ENABLED`.
+
+**Exit criterion:** When fulfilled (only while the plan item is `ACTIVE`), it transitions to `TERMINATED`.
+
+```xml
+<planItem id="PlanItem_HumanTask_1" definitionRef="HumanTask_1">
+  <entryCriterion sentryRef="Sentry_1" />
+</planItem>
+
+<planItem id="PlanItem_HumanTask_2" definitionRef="HumanTask_1">
+  <exitCriterion sentryRef="Sentry_2" />
+</planItem>
+```
+
+## Sentries
+
+A sentry expresses the event or condition that triggers an entry or exit criterion. Each sentry can combine:
+
+- **OnPart** — fires when a referenced plan item performs a lifecycle transition (e.g., `complete`).
+- **IfPart** — an additional expression-language condition evaluated when all OnParts have occurred.
+- **VariableOnPart** (Camunda extension) — fires when a named case variable undergoes a `create`, `update`, or `delete` transition.
+
+```xml
+<sentry id="Sentry_1">
+  <!-- Trigger when PlanItem_HumanTask_2 completes -->
+  <planItemOnPart sourceRef="PlanItem_HumanTask_2">
+    <standardEvent>complete</standardEvent>
+  </planItemOnPart>
+  <!-- AND only if myVar > 100 -->
+  <ifPart>
+    <condition>${myVar > 100}</condition>
+  </ifPart>
+</sentry>
+```
+
+A sentry with only an `IfPart` (no `OnPart`) is re-evaluated at every lifecycle transition of any plan item in the same stage. A sentry is fulfilled when all its parts are satisfied simultaneously.
+
+### VariableOnPart (Camunda Extension)
+
+```xml
+<sentry id="Sentry_Variable">
+  <extensionElements>
+    <camunda:variableOnPart variableName="orderAmount">
+      <camunda:variableEvent>update</camunda:variableEvent>
+    </camunda:variableOnPart>
+  </extensionElements>
+</sentry>
+```
+
+Variable events are scoped: a variable event in a nested stage only triggers sentries in that stage unless no shadowing variable of the same name exists in the ancestry path.
+
+## Plan Item Markers
+
+Markers modify the behaviour of plan items beyond the default lifecycle:
+
+| Marker              | Effect                                                                                     |
+|---------------------|--------------------------------------------------------------------------------------------|
+| **Manual Activation** | Plan item stays in `ENABLED` state and requires an explicit `manuallyStartCaseExecution` call to become `ACTIVE`. |
+| **Required**         | The containing stage cannot complete until this plan item reaches `COMPLETED` or `TERMINATED`. |
+| **Repetition**       | A new instance of the plan item is created each time the repetition rule or entry criterion is satisfied again. |
+| **AutoComplete**     | The stage or case plan model completes automatically when all *required* plan items are done, even if optional items are still available. |

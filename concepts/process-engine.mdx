@@ -1,0 +1,183 @@
+---
+title: "ASEE Flow Process Engine: Core Services and Query API"
+sidebarTitle: "Process Engine"
+description: "Understand the ASEE Flow process engine: core components, the Services API (RepositoryService, RuntimeService, TaskService, and more), and the Query API."
+---
+
+The ASEE Flow process engine is a Java library responsible for executing BPMN 2.0 processes, CMMN 1.1 cases, and DMN 1.3 decisions. It has a lightweight Plain Old Java Object (POJO) core and uses a relational database for persistence through the MyBatis mapping framework. You interact with the engine through a set of service objects that you obtain from a central `ProcessEngine` instance.
+
+## Core Components
+
+The process engine is composed of four layers that handle different concerns:
+
+<CardGroup cols={2}>
+  <Card title="BPMN 2.0 Core Engine" icon="diagram-project">
+    A lightweight execution engine built on a Process Virtual Machine (PVM) that executes graph structures. It includes a BPMN 2.0 XML parser that converts process definition files into Java objects, plus a complete set of behavior implementations for constructs such as gateways and service tasks.
+  </Card>
+  <Card title="Job Executor" icon="clock">
+    A background worker that processes asynchronous work items generated during process execution—timers, asynchronous continuations, delayed suspension and activation, and similar deferred operations.
+  </Card>
+  <Card title="Persistence Layer" icon="database">
+    Responsible for persisting all process instance state to a relational database. Object-relational mapping is provided by the MyBatis framework. All state is flushed on every transaction, enabling stateless operation across cluster nodes.
+  </Card>
+  <Card title="Public API" icon="code">
+    A service-oriented Java API where each service handles a distinct area of responsibility. Threads entering the engine pass through a command interceptor that configures the thread context, including transaction management.
+  </Card>
+</CardGroup>
+
+## Services API
+
+You obtain the `ProcessEngine` once and then access the individual services from it. All services and the engine itself are thread-safe, so you can hold a single reference for the lifetime of your server.
+
+```java
+ProcessEngine processEngine = ProcessEngines.getDefaultProcessEngine();
+
+RepositoryService repositoryService = processEngine.getRepositoryService();
+RuntimeService runtimeService      = processEngine.getRuntimeService();
+TaskService taskService             = processEngine.getTaskService();
+IdentityService identityService     = processEngine.getIdentityService();
+FormService formService             = processEngine.getFormService();
+HistoryService historyService       = processEngine.getHistoryService();
+ManagementService managementService = processEngine.getManagementService();
+FilterService filterService         = processEngine.getFilterService();
+ExternalTaskService externalTaskService = processEngine.getExternalTaskService();
+CaseService caseService             = processEngine.getCaseService();
+DecisionService decisionService     = processEngine.getDecisionService();
+```
+
+All services are stateless. This means you can run the engine on multiple cluster nodes all talking to the same database, and any call to any service is idempotent regardless of which node executes it.
+
+### RepositoryService
+
+The `RepositoryService` is typically the first service you use. It manages deployments and process definitions—the static, infrequently changing information in the engine.
+
+Key operations:
+- **Deploy** packages of BPMN 2.0 XML files and other resources to the engine. Once deployed, all process definitions in the package are parsed, stored in the database, and available for execution.
+- **Query** deployments and process definitions known to the engine.
+- **Suspend and activate** process definitions. Suspending a definition prevents any new instances from being started and stops further execution.
+- **Retrieve resources** such as files contained in a deployment or auto-generated process diagrams.
+
+### RuntimeService
+
+The `RuntimeService` handles running process instances—the live, continuously changing state of the engine.
+
+Key operations:
+- **Start new process instances** of a deployed process definition.
+- **Read and write process variables** that carry data through a process instance.
+- **Query process instances and executions**. Executions represent the token concept from BPMN 2.0: a pointer to where a process instance currently is.
+- **Signal waiting instances**. When a process instance waits for an external trigger, you use the `RuntimeService` to deliver that trigger and allow the instance to continue.
+
+### TaskService
+
+Human tasks are central to most business processes. The `TaskService` groups all task-related operations.
+
+Key operations:
+- **Query tasks** assigned to specific users or candidate groups.
+- **Create standalone tasks** that are not associated with any process instance.
+- **Manage assignment**: set the assignee, add candidate users, and add candidate groups.
+- **Claim and complete tasks**. Claiming declares a user as the assignee; completing signals that the work is done and advances the process.
+
+### IdentityService
+
+The `IdentityService` allows you to create, update, delete, and query groups and users. The engine does not enforce identity checks at runtime—a task can be assigned to any user string—so this service is useful for managing the identity data that drives task routing and candidate group resolution.
+
+<Note>
+  The engine is designed to work alongside external identity providers such as LDAP or Active Directory. You can replace or supplement the built-in identity service with your own implementation.
+</Note>
+
+### FormService
+
+The `FormService` is optional—the engine works fully without it. It introduces the concept of start forms (shown before a process instance is started) and task forms (shown when a user completes a task). You can define these forms in the BPMN process definition, and the `FormService` exposes the form data in a format that is easy to render.
+
+### HistoryService
+
+The `HistoryService` exposes all historical data the engine has collected. The amount of data captured is configurable. Typical data includes:
+- Process instance start and end times
+- Which user performed which task and how long it took
+- The execution path followed through each process instance
+
+This service primarily exposes query capabilities over this historical data.
+
+### ManagementService
+
+The `ManagementService` provides low-level operational access that is usually not needed in application code:
+- Retrieve information about database tables and their metadata.
+- Query and manage jobs (timers, asynchronous continuations, delayed operations).
+
+### FilterService
+
+The `FilterService` lets you create and manage stored queries called filters. The Tasklist web application uses filters to display task lists to users. You can define filters programmatically and share them across your organization.
+
+### ExternalTaskService
+
+The `ExternalTaskService` provides access to external task instances—work items processed externally and independently of the engine. External tasks implement a poll-and-complete pattern where workers fetch available tasks, execute the work in their own environment, and then report results back to the engine.
+
+### CaseService
+
+The `CaseService` is the CMMN equivalent of the `RuntimeService`. Use it to start and manage CMMN case instances, navigate the lifecycle of case executions, and read or update case variables.
+
+### DecisionService
+
+The `DecisionService` lets you evaluate DMN decisions that are deployed to the engine, independently of any process definition. Use it as an alternative to invoking a Business Rule Task inside a BPMN process when you want to evaluate a decision directly from application code.
+
+## Query API
+
+ASEE Flow provides several ways to query engine data:
+
+<Tabs>
+  <Tab title="Java Query API">
+    The Java Query API is the recommended approach for most use cases. It provides a fluent, fully type-safe API. All conditions added to a query are applied together as a logical AND, and you can specify exactly one ordering.
+
+    ```java
+    List<Task> tasks = taskService.createTaskQuery()
+      .taskAssignee("kermit")
+      .processVariableValueEquals("orderId", "0815")
+      .orderByDueDate().asc()
+      .list();
+    ```
+
+    **Paginated queries** let you control the offset and maximum result count:
+
+    ```java
+    List<Task> tasks = taskService.createTaskQuery()
+      .taskAssignee("kermit")
+      .processVariableValueEquals("orderId", "0815")
+      .orderByDueDate().asc()
+      .listPage(20, 50); // start at index 20, return 50 results
+    ```
+
+    **OR queries** link filter criteria with an OR expression instead of AND:
+
+    ```java
+    List<Task> tasks = taskService.createTaskQuery()
+      .taskAssignee("John Munda")
+      .or()
+        .taskName("Approve Invoice")
+        .taskPriority(5)
+      .endOr()
+      .list();
+    ```
+  </Tab>
+  <Tab title="REST Query API">
+    The Java Query API is fully exposed as a REST service. You can use any HTTP client to query process instances, tasks, and other engine entities. Refer to the REST API reference for endpoint details and query parameter documentation.
+  </Tab>
+  <Tab title="Native Queries">
+    When the Java Query API cannot express a query you need—for example, one requiring complex SQL—you can write raw SQL using native queries. The data is still mapped into the correct Java objects.
+
+    ```java
+    List<Task> tasks = taskService.createNativeTaskQuery()
+      .sql("SELECT * FROM " + managementService.getTableName(Task.class)
+           + " T WHERE T.NAME_ = #{taskName}")
+      .parameter("taskName", "aOpenTask")
+      .list();
+    ```
+
+    <Note>
+      Native queries give you direct SQL access and require knowledge of the engine's table structure. Use them carefully; refer to the [database configuration reference](/reference/config/database) for supported environments and schema details.
+    </Note>
+  </Tab>
+</Tabs>
+
+### Query Maximum Results Limit
+
+To protect against excessive memory consumption, you can configure a maximum results limit on the engine. When an authenticated user calls a query via the REST API or web applications, the engine enforces this limit and rejects queries that would return more results than allowed. Queries executed inside delegation code within a process are exempt from this restriction.
